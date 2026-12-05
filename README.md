@@ -19,3 +19,8 @@ This GitHub Pages site is a small, public **test-only** Firebase smoke-test page
 4. Only if the document is absent or exactly the published fixture, press **Run synthetic write + read-back test** and confirm. A passing result reports the new revision.
 
 This test validates a synthetic Firebase write/read path only. It does not validate the production dashboard, recovery, or multi-device behavior. Do not deploy these files as the live dashboard.
+
+
+## Chromium browser-session end-to-end tests
+
+`npm run test:browser-e2e` runs the candidate sync integration in headless Chromium, with two independent browser contexts and separate local storage. The test copy under `candidate-sync/` uses the candidate cloud-sync and safeguard modules; its test-only config is the approved staging-shaped project ID, a synthetic owner, and a localhost-only Firebase-shaped adapter. The adapter persists synthetic documents in the test process and exercises revision compare-and-set, listener changes, failed transport, offline/reconnect, and first-sync choices without importing Firebase SDKs or contacting Firebase. Requests from the browser to any origin other than the ephemeral local test server are aborted and fail the test. It is not a live Firebase/emulator integration; Firestore security rules remain covered separately by the emulator test. No production config or dashboard data is included.

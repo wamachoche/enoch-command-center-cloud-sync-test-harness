@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:firestore-rules": "node --test tests/firestore-rules.emulator.test.mjs"
+    "test:firestore-rules": "node --test tests/firestore-rules.emulator.test.mjs",
+    "test:browser-e2e": "node --test tests/cloud-sync.browser.e2e.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "4.0.1",
-    "firebase": "11.10.0"
+    "firebase": "11.10.0",
+    "playwright": "1.56.1"
   }
 }
