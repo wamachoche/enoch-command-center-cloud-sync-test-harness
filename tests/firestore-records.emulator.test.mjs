@@ -140,7 +140,7 @@ test('legacy aggregate snapshot remains unreadable and unwritable', async () => 
   await assertFails(getDocs(collection(ownerDb, 'users', ownerUid, 'dashboard')));
 });
 
-test('malformed live records and direct tombstone creation are denied', async () => {
+test('malformed live records are denied on create', async () => {
   const ref = doc(ownerDb, recordPath());
   const valid = liveRecord();
   const invalid = [
@@ -151,13 +151,75 @@ test('malformed live records and direct tombstone creation are denied', async ()
     { ...valid, deleted: true },
     { ...valid, payload: [] },
     { ...valid, extra: 'not allowed' },
-    { ...valid, updatedAt: new Date() },
-    { id: 'synthetic-task-1', collection: 'tasks', revision: 1, deleted: true, deletedAt: serverTimestamp() }
+    { ...valid, updatedAt: new Date() }
   ];
   for (const candidate of invalid) {
     await reset();
     await assertFails(setDoc(ref, candidate));
   }
+});
+
+test('owner can create an initial revision-1 tombstone preserving local deletion history', async () => {
+  await reset();
+  const ref = doc(ownerDb, recordPath());
+  await assertSucceeds(setDoc(ref, tombstone('synthetic-task-1', 'tasks', 1)));
+
+  const created = await assertSucceeds(getDoc(ref));
+  assert.deepEqual(
+    Object.keys(created.data()).sort(),
+    ['collection', 'deleted', 'deletedAt', 'id', 'revision'].sort()
+  );
+  assert.equal(created.data().id, 'synthetic-task-1');
+  assert.equal(created.data().collection, 'tasks');
+  assert.equal(created.data().revision, 1);
+  assert.equal(created.data().deleted, true);
+  assert.equal('payload' in created.data(), false);
+});
+
+test('malformed initial tombstones and tombstone creation by unauthenticated or other users are denied', async () => {
+  await reset();
+  const ref = doc(ownerDb, recordPath());
+  const valid = tombstone('synthetic-task-1', 'tasks', 1);
+  const malformed = [
+    { ...valid, id: 'different-id' },
+    { ...valid, collection: 'jobs' },
+    { ...valid, revision: 0 },
+    { ...valid, revision: 2 },
+    { ...valid, revision: 1.5 },
+    { ...valid, deleted: false },
+    { ...valid, deletedAt: new Date() },
+    { id: 'synthetic-task-1', collection: 'tasks', revision: 1, deleted: true },
+    { ...valid, payload: { shouldNotExist: true } },
+    { ...valid, extra: 'not allowed' },
+    { id: 'synthetic-task-1', collection: 'tasks', revision: 1, deleted: true }
+  ];
+  for (const candidate of malformed) {
+    await reset();
+    await assertFails(setDoc(ref, candidate));
+  }
+
+  await reset();
+  await assertFails(setDoc(doc(anonymousDb, recordPath()), tombstone('synthetic-task-1', 'tasks', 1)));
+  await assertFails(setDoc(doc(otherDb, recordPath()), tombstone('synthetic-task-1', 'tasks', 1)));
+});
+
+test('an initial tombstone cannot be replaced, edited, deleted, or resurrected', async () => {
+  await reset();
+  const ref = doc(ownerDb, recordPath());
+  await assertSucceeds(setDoc(ref, tombstone('synthetic-task-1', 'tasks', 1)));
+
+  // setDoc on the existing ID is an update, not a second create.
+  await assertFails(setDoc(ref, liveRecord('synthetic-task-1', 'tasks', 1)));
+  await assertFails(setDoc(ref, liveRecord('synthetic-task-1', 'tasks', 2)));
+  await assertFails(updateDoc(ref, tombstone('synthetic-task-1', 'tasks', 2)));
+  await assertFails(updateDoc(ref, liveRecord('synthetic-task-1', 'tasks', 2)));
+  await assertFails(updateDoc(ref, liveRecord('synthetic-task-1', 'tasks', 1, { title: 'stale edit' })));
+  await assertFails(deleteDoc(ref));
+
+  const stored = (await assertSucceeds(getDoc(ref))).data();
+  assert.equal(stored.revision, 1);
+  assert.equal(stored.deleted, true);
+  assert.equal('payload' in stored, false);
 });
 
 test('a live record can be explicitly tombstoned, and a tombstone cannot be physically deleted or resurrected', async () => {
