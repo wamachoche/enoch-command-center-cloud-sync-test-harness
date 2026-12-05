@@ -55,11 +55,16 @@ test('owner can create, get, and advance the synthetic dashboard revision by exa
 test('alternate user and anonymous clients cannot read or write the owner document', async () => {
   await reset();
   await seed();
-  for (const db of [otherDb, anonymousDb]) {
+  for (const [label, db] of [['alternate', otherDb], ['anonymous', anonymousDb]]) {
+    console.log(`denial checkpoint ${label}: before ref`);
     const ref = doc(collection(db, `users/${ownerUid}/dashboard`), 'state');
+    console.log(`denial checkpoint ${label}: after ref`);
     await assertFails(getDoc(ref));
+    console.log(`denial checkpoint ${label}: after get`);
     await assertFails(setDoc(ref, baseState()));
+    console.log(`denial checkpoint ${label}: after set`);
     await assertFails(updateDoc(ref, { revision: 2 }));
+    console.log(`denial checkpoint ${label}: after update`);
   }
 });
 
