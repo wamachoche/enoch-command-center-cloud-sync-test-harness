@@ -16,7 +16,12 @@ export const doc = firestoreSdk.doc;
 export const getDoc = firestoreSdk.getDoc;
 export const runTransaction = firestoreSdk.runTransaction;
 export const serverTimestamp = firestoreSdk.serverTimestamp;
-export const onSnapshot = firestoreSdk.onSnapshot;
+export function onSnapshot(ref, options, next, error) {
+  return firestoreSdk.onSnapshot(ref, options, snap => {
+    console.log('E2E_SNAPSHOT ' + JSON.stringify({exists:snap.exists(), fromCache:snap.metadata.fromCache, pending:snap.metadata.hasPendingWrites, revision:snap.exists() ? snap.data().revision : null}));
+    next(snap);
+  }, error);
+}
 
 function assertTestProject(app) {
   if (app.options.projectId !== TEST_PROJECT_ID) {
@@ -42,7 +47,7 @@ export async function signInWithPopup(auth) {
   if (!authConnections.has(auth)) throw new Error('Refusing sign-in without the local Auth Emulator guard.');
   const mockGoogleIdToken = JSON.stringify({
     sub: 'synthetic-google-account-001',
-    email: 'synthetic-owner@example.invalid',
+    email: 'enochmuuo691@gmail.com',
     email_verified: true,
     name: 'Synthetic E2E Owner'
   });
