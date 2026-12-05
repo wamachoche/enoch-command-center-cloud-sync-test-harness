@@ -1,0 +1,60 @@
+// Firebase cloud-sync layer for Enoch's Command Center.
+// Firebase web config is public client configuration, not an admin credential.
+// Replace these placeholders only after the owner supplies the Firebase project config.
+import { clone, normalize, countEntries, jsonEqual, safeSize, assertExpectedRevision } from './sync-core.mjs';
+import { filterDeletedRecords, retainDeletionHistory } from './sync-deletions.mjs';
+import { restoreCloudDataSafely } from './restore-safety.mjs';
+import { createWriteQueue, matchesPendingWrite, hasNewerRemote, isServerConfirmedAbsence, createUniqueBackupKey, createVersionGuard } from './sync-coordinator.mjs';
+import { loadFirebaseForStaging, stagingConfigBlockReason } from './cloud-sync-guard.mjs';
+
+// Inert by default. Configure this isolated candidate with explicit test-project
+// values only; production credentials and production mode must never be used.
+const firebaseConfig = {
+  apiKey: '',
+  authDomain: '',
+  projectId: '',
+  appId: '',
+  deploymentMode: 'disabled'
+};
+const OWNER_EMAIL = 'enochmuuo691@gmail.com';
+const STORAGE_KEY = 'enoch-cc-data';
+const $ = (s) => document.querySelector(s);
+const state = {
+  app: null, auth: null, db: null, sdk: null, user: null, ref: null, baseRevision: 0,
+  remote: null, mode: 'local', dirty: false, conflict: false, inFlight: 0,
+  changeVersion: 0, pendingWrite: null, unsubscribe: null, lastError: '', authReady: null, authReadyResolve: null
+};
+const snapshotGuard = createVersionGuard(() => state.changeVersion);
+const writer = createWriteQueue({
+  canWrite: () => Boolean(state.user && state.mode === 'ready' && !state.conflict),
+  write: async data => { state.inFlight++; await commit(data, state.baseRevision); },
+  onSuccess: (_data, version) => {
+    // A later local snapshot may have arrived while this write was pending.
+    if (version === state.changeVersion) state.dirty = false;
+  },
+  onFailure: async error => {
+    if (error.code === 'revision-conflict') {
+      state.remote = await readRemote().catch(() => state.remote);
+      state.conflict = true;
+    } else state.lastError = error.message;
+    // Never overwrite local edits on a failed/offline write.
+  },
+  onSettled: () => { state.inFlight--; updateStatus(); }
+});
+
+function setStatus(message, kind = 'neutral') {
+  const el = $('#cloud-status');
+  if (!el) return;
+  el.textContent = message;
+  el.dataset.kind = kind;
+  el.className = `text-sm mt-2 ${kind === 'error' ? 'text-red-400' : kind === 'ok' ? 'text-emerald-400' : kind === 'warn' ? 'text-amber-300' : 'text-slate-400'}`;
+}
+function setButtons() {
+  const configured = !stagingConfigBlockReason(firebaseConfig);
+  const login = $('#cloud-sign-in');
+  if (login) { login.disabled = !configured; login.textContent = configured ? (state.user ? 'Signed in' : 'Sign in with Google') : 'Cloud sync locked (staging only)'; }
+  if ($('#cloud-sign-out')) $('#cloud-sign-out').classList.toggle('hidden', !state.user);
+  if ($('#cloud-review')) $('#cloud-review').classList.toggle('hidden', !state.user || !state.remote);
+  if ($('#cloud-retry')) $('#cloud-retry').classList.toggle('hidden', !state.user || (!state.dirty && !state.conflict));
+}
+function currentData() { return 
