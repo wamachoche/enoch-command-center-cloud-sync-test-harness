@@ -12,48 +12,137 @@ assert.ok(projectId.startsWith('demo-'), 'tests must only use a Firebase demo pr
 const ownerUid = 'synthetic-owner';
 const ownerPath = `users/${ownerUid}/dashboard/state`;
 const rowCollections = ['tasks', 'jobs', 'projects', 'portfolio', 'trades', 'money', 'activity'];
-const baseState = () => ({ revision: 1, data: { tasks: [], jobs: [], projects: [], portfolio: [], trades: [], money: [], activity: [], settings: {}, syncTombstones: [] } });
-let env; let ownerDb; let otherDb; let anonymousDb;
+const baseState = () => ({
+  revision: 1,
+  data: {
+    tasks: [], jobs: [], projects: [], portfolio: [], trades: [], money: [], activity: [],
+    settings: {}, syncTombstones: []
+  }
+});
+let env;
+let ownerDb;
+let otherDb;
+let anonymousDb;
+
 function createClientContexts() {
   ownerDb = env.authenticatedContext(ownerUid, { email: ownerEmailClaim, email_verified: true }).firestore();
   otherDb = env.authenticatedContext('synthetic-alternate', { email: 'alternate@example.invalid', email_verified: true }).firestore();
   anonymousDb = env.unauthenticatedContext().firestore();
 }
-before(async () => { env = await initializeTestEnvironment({ projectId, firestore: { rules } }); createClientContexts(); });
+
+before(async () => {
+  env = await initializeTestEnvironment({ projectId, firestore: { rules } });
+  createClientContexts();
+});
+
 after(async () => { await env?.cleanup(); });
-async function reset() { await env.clearFirestore(); createClientContexts(); }
-async function seed(value = baseState()) { await env.withSecurityRulesDisabled(async ({ firestore }) => { await setDoc(doc(firestore, ownerPath), value); }); }
-test('owner can create, read, and advance revision exactly once', async () => {
-  await reset(); const ref = doc(ownerDb, ownerPath);
+
+async function reset() {
+  await env.clearFirestore();
+  createClientContexts();
+}
+async function seed(value = baseState()) {
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), ownerPath), value);
+  });
+}
+
+test('owner can create, get, and advance the synthetic dashboard revision by exactly one', async () => {
+  await reset();
+  const ref = doc(ownerDb, ownerPath);
   await assertSucceeds(setDoc(ref, baseState()));
-  assert.equal((await assertSucceeds(getDoc(ref))).data().revision, 1);
+  const result = await assertSucceeds(getDoc(ref));
+  assert.equal(result.data().revision, 1);
   await assertFails(updateDoc(ref, { revision: 1 }));
   await assertFails(updateDoc(ref, { revision: 3 }));
   await assertSucceeds(updateDoc(ref, { revision: 2, updatedAt: 2 }));
+  assert.equal((await getDoc(ref)).data().revision, 2);
+  await assertFails(updateDoc(ref, { revision: 4 }));
 });
-test('other users and anonymous clients cannot read or write; list and document delete fail', async () => {
-  await reset(); await seed();
-  for (const db of [otherDb, anonymousDb]) { const ref = doc(db, ownerPath); await assertFails(getDoc(ref)); await assertFails(setDoc(ref, baseState())); await assertFails(updateDoc(ref, { revision: 2 })); }
-  await assertFails(getDocs(collection(doc(ownerDb, 'users', ownerUid), 'dashboard')));
-  await assertFails(deleteDoc(doc(ownerDb, ownerPath)));
-});
-test('malformed state and malformed or non-empty tombstones are rejected on create', async () => {
-  const badTombstones = [[{ collection: 'tasks', id: 'x' }], [{ collection: 'bogus', id: 'x' }], [{ collection: 'tasks', id: '' }], [{ collection: 'tasks' }], [{ collection: 'tasks', id: 'x', extra: true }], [null], ['bad']];
-  const bad = [{ ...baseState(), extra: true }, { ...baseState(), revision: 0 }, { ...baseState(), revision: 1.5 }, { ...baseState(), data: { ...baseState().data, tasks: 'bad' } }, { ...baseState(), data: { ...baseState().data, settings: [] } }, { ...baseState(), data: { ...baseState().data, syncTombstones: {} } }, ...badTombstones.map(syncTombstones => ({ ...baseState(), data: { ...baseState().data, syncTombstones } }))];
-  for (const state of bad) { await reset(); await assertFails(setDoc(doc(ownerDb, ownerPath), state)); }
-});
-test('unsafe removals and replacements fail in every row collection; appends remain allowed', async () => {
-  for (const name of rowCollections) {
-    await reset(); const ref = doc(ownerDb, ownerPath); const old = { id: `synthetic-${name}-old`, label: 'old' };
-    const prior = baseState(); prior.data[name] = [old]; await seed(prior);
-    const removed = baseState(); await assertFails(updateDoc(ref, { revision: 2, data: removed.data }), `${name} removal without tombstone must fail`);
-    const replacement = baseState(); replacement.data[name] = [{ id: 'replacement' }]; await assertFails(updateDoc(ref, { revision: 2, data: replacement.data }), `${name} replacement must fail`);
-    const appended = baseState(); appended.data[name] = [old, { id: 'new' }]; await assertSucceeds(updateDoc(ref, { revision: 2, data: appended.data }));
+
+test('alternate user and anonymous clients cannot read or write the owner document', async () => {
+  await reset();
+  await seed();
+  for (const db of [otherDb, anonymousDb]) {
+    const ref = doc(db, ownerPath);
+    await assertFails(getDoc(ref));
+    await assertFails(setDoc(ref, baseState()));
+    await assertFails(updateDoc(ref, { revision: 2 }));
   }
 });
-test('updates cannot add valid tombstones or proceed with malformed old tombstones', async () => {
-  await reset(); const ref = doc(ownerDb, ownerPath); await assertSucceeds(setDoc(ref, baseState()));
-  await assertFails(updateDoc(ref, { revision: 2, data: { ...baseState().data, syncTombstones: [{ collection: 'tasks', id: 'deleted' }] } }));
-  await reset(); const malformed = baseState(); malformed.data.syncTombstones = [{ collection: 'bogus', id: '' }]; await seed(malformed);
-  await assertFails(updateDoc(ref, { revision: 2, updatedAt: 2 }));
+
+test('listing dashboard documents and deleting the state document are denied', async () => {
+  await reset();
+  await seed();
+  const userDocument = doc(ownerDb, 'users', ownerUid);
+  const dashboardCollection = collection(userDocument, 'dashboard');
+  await assertFails(getDocs(dashboardCollection));
+  await assertFails(deleteDoc(doc(ownerDb, ownerPath)));
+});
+
+test('invalid top-level, nested, and tombstone shapes are rejected on create', async () => {
+  const malformed = [
+    { ...baseState(), extra: 'synthetic' },
+    { ...baseState(), revision: 0 },
+    { ...baseState(), revision: 1.5 },
+    { ...baseState(), data: { ...baseState().data, tasks: 'not-a-list' } },
+    { ...baseState(), data: Object.fromEntries(Object.entries(baseState().data).filter(([key]) => key !== 'jobs')) },
+    { ...baseState(), data: { ...baseState().data, settings: [] } },
+    { ...baseState(), data: { ...baseState().data, syncTombstones: {} } },
+    ...[
+      { collection: 'tasks', id: 'synthetic-deleted-task' },
+      { collection: 'not-a-collection', id: 'synthetic-id' },
+      { collection: 'tasks', id: '' },
+      { collection: 'tasks' },
+      { collection: 'tasks', id: 'synthetic-id', extra: true },
+      null,
+      'not-a-tombstone'
+    ].map(tombstone => ({
+      ...baseState(),
+      data: { ...baseState().data, syncTombstones: [tombstone] }
+    }))
+  ];
+  for (let i = 0; i < malformed.length; i++) {
+    await reset();
+    await assertFails(setDoc(doc(ownerDb, ownerPath), malformed[i]), `malformed state ${i} should be denied`);
+  }
+});
+
+test('every deletable row collection is append-only; removals and replacements fail closed', async () => {
+  for (const collection of rowCollections) {
+    await reset();
+    const ref = doc(ownerDb, ownerPath);
+    const priorRow = { id: `synthetic-${collection}-old`, label: 'old' };
+    const original = baseState();
+    original.data[collection] = [priorRow];
+    await seed(original);
+
+    const removeOnly = baseState();
+    await assertFails(updateDoc(ref, { revision: 2, data: removeOnly.data }), `${collection} removal without tombstone must fail`);
+
+    const replace = baseState();
+    replace.data[collection] = [{ id: `synthetic-${collection}-replacement`, label: 'replacement' }];
+    await assertFails(updateDoc(ref, { revision: 2, data: replace.data }), `${collection} same-size replacement must fail`);
+
+    const append = baseState();
+    append.data[collection] = [priorRow, { id: `synthetic-${collection}-new`, label: 'new' }];
+    await assertSucceeds(updateDoc(ref, { revision: 2, data: append.data }), `${collection} append should remain usable`);
+  }
+});
+
+test('tombstones cannot be added or changed, even when well-formed', async () => {
+  await reset();
+  const ref = doc(ownerDb, ownerPath);
+  const tombstone = { collection: 'tasks', id: 'synthetic-deleted-task' };
+  await assertSucceeds(setDoc(ref, baseState()));
+  await assertFails(updateDoc(ref, {
+    revision: 2,
+    data: { ...baseState().data, syncTombstones: [tombstone] }
+  }), 'current rules must not claim to validate arbitrary tombstone-to-row relationships');
+
+  await reset();
+  const malformedExisting = baseState();
+  malformedExisting.data.syncTombstones = [{ collection: 'bogus', id: '' }];
+  await seed(malformedExisting);
+  await assertFails(updateDoc(ref, { revision: 2, updatedAt: 2 }), 'existing malformed tombstone history must block updates');
 });
