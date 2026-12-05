@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Optional, read-only wrong-user access check against a synthetic Firebase test document.">
+  <title>TEST ONLY — Read-only access check</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+    body { max-width: 720px; margin: 0 auto; padding: 24px; }
+    .panel { border: 1px solid #334155; border-radius: 14px; padding: 20px; margin: 16px 0; background: #172033; }
+    .warning { border-color: #f59e0b; background: #2a2113; }
+    h1 { font-size: 1.5rem; margin-top: 0; }
+    button { border: 0; border-radius: 8px; padding: 10px 14px; margin: 4px; cursor: pointer; background: #2563eb; color: white; }
+    button.secondary { background: #475569; } button:disabled { opacity: .5; cursor: not-allowed; }
+    #status[data-kind="error"] { color: #fca5a5; } #status[data-kind="ok"] { color: #86efac; } #status[data-kind="warn"] { color: #fcd34d; }
+    code { color: #bfdbfe; overflow-wrap: anywhere; } .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Wrong-user read-only check</h1>
+  <section class="panel warning" role="alert">
+    <strong>PUBLIC TEST PAGE — NO WRITES</strong>
+    <p>This page uses only the isolated Firebase test project <code>enoch-command-center-test-2</code> and makes at most one server-only read of the existing synthetic test document. It never reads or changes dashboard/local browser data, and never displays account identifiers or document contents.</p>
+    <p>Google sign-in is optional. If this Google account has never used the Firebase test project, signing in may register it there. Sign-in and the read are separate steps; no Firestore writes, local clearing, or production access occur.</p>
+  </section>
+  <section class="panel">
+    <p>Use a verified Google account different from the dashboard owner. If the owner account is used, the page refuses the test and signs out only its own temporary in-memory Firebase session.</p>
+    <button id="sign-in">Sign in with Google (optional)</button>
+    <button id="read-test" disabled>Attempt one read-only check</button>
+    <button id="sign-out" class="secondary hidden">Sign out of this test page</button>
+  </section>
+  <section class="panel">
+    <p id="status" role="status" aria-live="polite">Ready · nothing has been read or changed.</p>
+  </section>
+  <script type="module" src="./wrong-user-read.js"></script>
+</body>
+</html>
