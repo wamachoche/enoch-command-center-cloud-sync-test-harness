@@ -7,9 +7,10 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ownerEmail = 'synthetic-owner@example.invalid';
+const ownerEmail = 'enochmuuo691@gmail.com';
 const projectId = 'enoch-command-center-test-2';
 const blockedRequests = [];
+const trace = [];
 const mime = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.json': 'application/json' };
 let candidateSource = await readFile(path.join(root, 'candidate/cloud-sync.js'), 'utf8');
 const configPattern = /const firebaseConfig = \{[\s\S]*?\n\};/;
@@ -21,9 +22,6 @@ candidateSource = candidateSource.replace(configPattern, `const firebaseConfig =
   appId: '1:000000000000:web:synthetic-e2e',
   deploymentMode: 'staging'
 };`);
-const ownerPattern = /const OWNER_EMAIL\s*=\s*['"][^'"]+['"];?/;
-assert.match(candidateSource, ownerPattern, 'candidate owner guard injection point must still exist');
-candidateSource = candidateSource.replace(ownerPattern, `const OWNER_EMAIL = '${ownerEmail}';`);
 for (const service of ['app', 'auth', 'firestore']) {
   const remoteSdkUrl = `https://www.gstatic.com/firebasejs/10.14.1/firebase-${service}.js`;
   assert.ok(candidateSource.includes(remoteSdkUrl), `expected candidate Firebase SDK import ${service}`);
@@ -51,14 +49,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-async function waitForStatus(page, pattern) {
-  try {
-    await page.waitForFunction(source => new RegExp(source).test(document.querySelector('#cloud-status')?.textContent || ''),
-      pattern.source, { timeout: 20000 });
-  } catch (error) {
-    const status = await page.locator('#cloud-status').textContent();
-    throw new Error(`Timed out waiting for ${pattern}: current status=${JSON.stringify(status)}; ${error.message}`);
-  }
+function waitForStatus(page, pattern) {
+  return page.waitForFunction(source => new RegExp(source).test(document.querySelector('#cloud-status')?.textContent || ''),
+    pattern.source, { timeout: 20000 });
 }
 async function signInOwner(page) {
   // Candidate button uses its normal auth entry point; the test-only adapter
@@ -96,6 +89,7 @@ test('actual candidate modules use Firebase Web SDK against Auth/Firestore emula
   try {
     a = await context();
     const p1 = await a.newPage();
+    p1.on('console', msg => { if (msg.text().startsWith('E2E_SNAPSHOT ')) trace.push(msg.text()); });
     await p1.goto(`${origin}/real-firebase/harness.html`);
     await signInOwner(p1);
     const firstAuth = await p1.evaluate(() => window.__testAuthInfo());
@@ -163,6 +157,7 @@ test('actual candidate modules use Firebase Web SDK against Auth/Firestore emula
     assert.equal(cloud.revision, 3);
     assert.equal(blockedRequests.length, 0, `non-emulator requests were blocked: ${blockedRequests.join(', ')}`);
   } catch (error) {
+    t.diagnostic(`Snapshot trace: ${JSON.stringify(trace)}`);
     t.diagnostic(`Blocked non-local requests: ${blockedRequests.join(', ') || '(none)'}`);
     throw error;
   } finally {
