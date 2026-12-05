@@ -36,7 +36,7 @@ async function signIn(page){await page.locator('#cloud-sign-in').click();await p
 
 test('candidate sync runs in independent browser sessions, preserves edits offline/on failure and blocks stale writes',async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const origin=`http://127.0.0.1:${server.address().port}`;const browser=await chromium.launch({headless:true});const blocked=[];
+ const origin=`http://127.0.0.1:${server.address().port}`;const browser=await chromium.launch({headless:true,channel:'chrome'});const blocked=[];
  async function context(){const c=await browser.newContext();await c.route('**/*',route=>{const url=route.request().url();if(new URL(url).origin===origin)return route.continue();blocked.push(url);return route.abort();});return c;}
  try{
   await fetch(origin+'/__test__/reset',{method:'POST'});
