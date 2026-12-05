@@ -1,0 +1,40 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/dashboard/{docId} {
+      function isOwner() {
+        return request.auth != null
+          && request.auth.uid == userId
+          && request.auth.token.email == 'synthetic-owner@example.invalid'
+          && request.auth.token.email_verified == true
+          && docId == 'state';
+      }
+      function validState() {
+        return request.resource.data.keys().hasOnly(['revision', 'data', 'updatedAt'])
+          && request.resource.data.revision is int
+          && request.resource.data.revision > 0
+          && request.resource.data.data is map
+          && request.resource.data.data.keys().hasAll(['tasks', 'jobs', 'projects', 'portfolio', 'trades', 'money', 'activity', 'settings', 'syncTombstones'])
+          && request.resource.data.data.tasks is list
+          && request.resource.data.data.jobs is list
+          && request.resource.data.data.projects is list
+          && request.resource.data.data.portfolio is list
+          && request.resource.data.data.trades is list
+          && request.resource.data.data.money is list
+          && request.resource.data.data.activity is list
+          && request.resource.data.data.settings is map
+          && request.resource.data.data.syncTombstones is list;
+      }
+      allow get: if isOwner();
+      allow list: if false;
+      allow create: if isOwner() && validState();
+      allow update: if isOwner() && validState()
+        && resource.data.revision is int
+        && request.resource.data.revision == resource.data.revision + 1
+        && resource.data.data is map
+        && resource.data.data.syncTombstones is list
+        && request.resource.data.data.syncTombstones.hasAll(resource.data.data.syncTombstones);
+      allow delete: if false;
+    }
+  }
+}
