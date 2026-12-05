@@ -1,0 +1,60 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ownerEmail = 'enochmuuo691@gmail.com';
+const projectId = 'enoch-command-center-test-2';
+const blockedRequests = [];
+const blockedConnectivityProbes = [];
+const mime = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.json': 'application/json' };
+let candidateSource = await readFile(path.join(root, 'candidate/cloud-sync.js'), 'utf8');
+const configPattern = /const firebaseConfig = \{[\s\S]*?\n\};/;
+assert.match(candidateSource, configPattern, 'candidate config injection point must still exist');
+candidateSource = candidateSource.replace(configPattern, `const firebaseConfig = {
+  apiKey: 'synthetic-emulator-key',
+  authDomain: '${projectId}.firebaseapp.com',
+  projectId: '${projectId}',
+  appId: '1:000000000000:web:synthetic-e2e',
+  deploymentMode: 'staging'
+};`);
+for (const service of ['app', 'auth', 'firestore']) {
+  const remoteSdkUrl = `https://www.gstatic.com/firebasejs/10.14.1/firebase-${service}.js`;
+  assert.ok(candidateSource.includes(remoteSdkUrl), `expected candidate Firebase SDK import ${service}`);
+  candidateSource = candidateSource.replaceAll(remoteSdkUrl, '/real-firebase/firebase-sdk.bundle.mjs');
+}
+assert.equal(candidateSource.includes('https://'), false, 'runtime candidate copy must not call any external URL');
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const rel = decodeURIComponent(url.pathname === '/' ? '/real-firebase/harness.html' : url.pathname);
+    const file = path.resolve(root, `.${rel}`);
+    if (file !== root && !file.startsWith(root + path.sep)) {
+      res.writeHead(403); res.end('blocked path'); return;
+    }
+    if (url.pathname === '/real-firebase/candidate/cloud-sync.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' });
+      res.end(candidateSource); return;
+    }
+    const bytes = await readFile(file);
+    res.writeHead(200, { 'content-type': mime[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+    res.end(bytes);
+  } catch (error) {
+    res.writeHead(404, { 'content-type': 'text/plain' }); res.end(error.message);
+  }
+});
+
+function waitForStatus(page, pattern) {
+  return page.waitForFunction(source => new RegExp(source).test(document.querySelector('#cloud-status')?.textContent || ''),
+    pattern.source, { timeout: 20000 });
+}
+async function signInOwner(page) {
+  // Candidate button uses its normal auth entry point; the test-only adapter
+  // fulfils it with a mock Google ID token via the actual Web SDK and emulator.
+  await page.locator('#cloud-sign-in').click();
+  await page.waitForF
