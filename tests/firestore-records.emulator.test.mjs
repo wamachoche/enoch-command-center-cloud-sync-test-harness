@@ -15,7 +15,8 @@ import {
   query,
   serverTimestamp,
   setDoc,
-  updateDoc
+  updateDoc,
+  writeBatch
 } from 'firebase/firestore';
 
 const rules = await readFile(new URL('../firestore-records.rules', import.meta.url), 'utf8');
@@ -26,8 +27,9 @@ assert.ok(projectId.startsWith('demo-'), 'tests must use a Firebase demo project
 const ownerUid = 'synthetic-record-owner';
 const otherUid = 'synthetic-record-other';
 const legacyPath = `users/${ownerUid}/dashboard/state`;
-const recordPath = (id = 'synthetic-task-1', category = 'tasks') =>
-  `users/${ownerUid}/records/${category}/items/${id}`;
+const guardPath = `users/${ownerUid}/recordScopes/records`;
+const recordPath = (id = 'synthetic-task-1', category = 'tasks', uid = ownerUid) =>
+  `users/${uid}/records/${category}/items/${id}`;
 const liveRecord = (id = 'synthetic-task-1', category = 'tasks', revision = 1, payload = { title: 'synthetic task' }) => ({
   id,
   collection: category,
@@ -43,6 +45,7 @@ const tombstone = (id = 'synthetic-task-1', category = 'tasks', revision = 2) =>
   deleted: true,
   deletedAt: serverTimestamp()
 });
+const scopeGuard = revision => ({ revision, updatedAt: serverTimestamp() });
 
 let env;
 let ownerDb;
@@ -81,49 +84,175 @@ async function seed(path, value) {
   });
 }
 
-test('owner can create, read, list, and edit a live per-record document', async () => {
+// The executable client contract: every record mutation is in the same batch
+// as the one per-user guard bootstrap/bump. One batch can include many rows,
+// but advances the scope revision only once.
+async function commitScope(revision, writes, { bootstrap = false, db = ownerDb } = {}) {
+  const batch = writeBatch(db);
+  const guardRef = doc(db, guardPath);
+  if (bootstrap) batch.set(guardRef, scopeGuard(revision));
+  else batch.update(guardRef, scopeGuard(revision));
+  for (const { path, data } of writes) batch.set(doc(db, path), data);
+  return batch.commit();
+}
+
+async function seedLiveRecord(path = recordPath(), record = liveRecord()) {
+  await seed(path, {
+    id: record.id,
+    collection: record.collection,
+    revision: record.revision,
+    deleted: false,
+    payload: record.payload,
+    updatedAt: new Date()
+  });
+}
+
+async function seedGuard(revision = 1) {
+  await seed(guardPath, { revision, updatedAt: new Date() });
+}
+
+test('owner can read a complete scope and atomically create/edit records while bumping the guard once', async () => {
   await reset();
   const ref = doc(ownerDb, recordPath());
-  await assertSucceeds(setDoc(ref, liveRecord()));
+  await assertSucceeds(commitScope(1, [
+    { path: recordPath(), data: liveRecord() },
+    { path: recordPath('synthetic-task-2'), data: liveRecord('synthetic-task-2') }
+  ], { bootstrap: true }));
+
   const created = await assertSucceeds(getDoc(ref));
   assert.equal(created.data().id, 'synthetic-task-1');
   assert.equal(created.data().revision, 1);
   assert.equal(created.data().deleted, false);
+  assert.equal((await getDoc(doc(ownerDb, guardPath))).data().revision, 1);
 
   const rows = await assertSucceeds(getDocs(query(
     collection(ownerDb, 'users', ownerUid, 'records', 'tasks', 'items')
   )));
-  assert.equal(rows.size, 1);
+  assert.equal(rows.size, 2);
 
-  await assertSucceeds(updateDoc(ref, {
-    ...liveRecord('synthetic-task-1', 'tasks', 2, { title: 'edited synthetic task' })
-  }));
+  await assertSucceeds(commitScope(2, [
+    { path: recordPath(), data: liveRecord('synthetic-task-1', 'tasks', 2, { title: 'edited synthetic task' }) }
+  ]));
   const edited = (await getDoc(ref)).data();
   assert.equal(edited.revision, 2);
   assert.equal(edited.payload.title, 'edited synthetic task');
+  assert.equal((await getDoc(doc(ownerDb, guardPath))).data().revision, 2);
 });
 
-test('other users and anonymous clients cannot read or write owner records', async () => {
+test('record writes without a matching atomic guard transition are denied', async () => {
   await reset();
-  await seed(recordPath(), {
-    id: 'synthetic-task-1', collection: 'tasks', revision: 1,
-    deleted: false, payload: { title: 'synthetic task' }, updatedAt: new Date()
-  });
+  const ref = doc(ownerDb, recordPath());
+  await assertFails(setDoc(ref, liveRecord()));
+  await assertFails(setDoc(ref, tombstone('synthetic-task-1', 'tasks', 1)));
+
+  await assertSucceeds(setDoc(doc(ownerDb, guardPath), scopeGuard(1)));
+  await assertFails(setDoc(ref, liveRecord()));
+  await assertFails(commitScope(1, [{ path: recordPath(), data: liveRecord() }]));
+  await assertFails(commitScope(3, [{ path: recordPath(), data: liveRecord() }]));
+  assert.equal((await getDoc(ref)).exists(), false);
+});
+
+test('standalone monotonic guard bumps are harmless but invalidate stale writers', async () => {
+  await reset();
+  const guardRef = doc(ownerDb, guardPath);
+  await assertSucceeds(setDoc(guardRef, scopeGuard(1)));
+  // Guard-only bumps are permitted: they cannot change record documents.
+  await assertSucceeds(updateDoc(guardRef, scopeGuard(2)));
+  await assertFails(commitScope(2, [
+    { path: recordPath(), data: liveRecord() }
+  ]));
+  assert.equal((await getDoc(doc(ownerDb, recordPath()))).exists(), false);
+
+  await assertSucceeds(commitScope(3, [
+    { path: recordPath(), data: liveRecord() }
+  ]));
+  assert.equal((await getDoc(guardRef)).data().revision, 3);
+});
+
+test('guard bootstrap and bumps require the exact shape, timestamp, and +1 revision', async () => {
+  await reset();
+  const guardRef = doc(ownerDb, guardPath);
+  await assertFails(setDoc(guardRef, { revision: 2, updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(guardRef, { revision: 1, updatedAt: new Date() }));
+  await assertFails(setDoc(guardRef, { revision: 1, updatedAt: serverTimestamp(), extra: true }));
+
+  await assertSucceeds(setDoc(guardRef, scopeGuard(1)));
+  await assertFails(updateDoc(guardRef, scopeGuard(1)));
+  await assertFails(updateDoc(guardRef, scopeGuard(3)));
+  await assertFails(updateDoc(guardRef, { revision: 2 }));
+  await assertFails(updateDoc(guardRef, { ...scopeGuard(2), extra: true }));
+  await assertFails(deleteDoc(guardRef));
+  assert.equal((await getDoc(guardRef)).data().revision, 1);
+});
+
+test('concurrent stale complete-scope writers adding different records cannot both commit', async () => {
+  await reset();
+  await assertSucceeds(setDoc(doc(ownerDb, guardPath), scopeGuard(1)));
+  const first = commitScope(2, [{
+    path: recordPath('synthetic-concurrent-a'),
+    data: liveRecord('synthetic-concurrent-a')
+  }]);
+  const second = commitScope(2, [{
+    path: recordPath('synthetic-concurrent-b'),
+    data: liveRecord('synthetic-concurrent-b')
+  }]);
+  const results = await Promise.allSettled([first, second]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(results.filter(result => result.status === 'rejected').length, 1);
+  const rows = await getDocs(collection(ownerDb, 'users', ownerUid, 'records', 'tasks', 'items'));
+  assert.equal(rows.size, 1);
+  assert.equal((await getDoc(doc(ownerDb, guardPath))).data().revision, 2);
+});
+
+test('concurrent edits against one record and one guard revision allow only one winner', async () => {
+  await reset();
+  await assertSucceeds(commitScope(1, [
+    { path: recordPath(), data: liveRecord() }
+  ], { bootstrap: true }));
+  const writeA = commitScope(2, [{
+    path: recordPath(),
+    data: liveRecord('synthetic-task-1', 'tasks', 2, { title: 'writer A' })
+  }]);
+  const writeB = commitScope(2, [{
+    path: recordPath(),
+    data: liveRecord('synthetic-task-1', 'tasks', 2, { title: 'writer B' })
+  }]);
+  const results = await Promise.allSettled([writeA, writeB]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(results.filter(result => result.status === 'rejected').length, 1);
+  const finalRecord = (await getDoc(doc(ownerDb, recordPath()))).data();
+  assert.equal(finalRecord.revision, 2);
+  assert.ok(['writer A', 'writer B'].includes(finalRecord.payload.title));
+  assert.equal((await getDoc(doc(ownerDb, guardPath))).data().revision, 2);
+});
+
+test('other users and anonymous clients cannot read or write records or guards', async () => {
+  await reset();
+  await seedLiveRecord();
+  await seedGuard();
   for (const db of [otherDb, anonymousDb]) {
     const ref = doc(db, recordPath());
+    const guardRef = doc(db, guardPath);
     await assertFails(getDoc(ref));
     await assertFails(setDoc(ref, liveRecord()));
     await assertFails(updateDoc(ref, { revision: 2 }));
     await assertFails(deleteDoc(ref));
+    await assertFails(getDoc(guardRef));
+    await assertFails(setDoc(guardRef, scopeGuard(1)));
+    await assertFails(updateDoc(guardRef, scopeGuard(2)));
+    await assertFails(deleteDoc(guardRef));
   }
 });
 
-test('only the supported per-record collection names can be accessed or written', async () => {
+test('only supported per-record collection names can be accessed or written', async () => {
   await reset();
-  const unsupported = doc(ownerDb, recordPath('synthetic-x', 'not-a-collection'));
-  await assertFails(getDoc(unsupported));
-  await assertFails(setDoc(unsupported, liveRecord('synthetic-x', 'not-a-collection')));
-  await assertFails(deleteDoc(unsupported));
+  const unsupported = recordPath('synthetic-x', 'not-a-collection');
+  await assertFails(getDoc(doc(ownerDb, unsupported)));
+  await assertFails(commitScope(1, [{
+    path: unsupported,
+    data: liveRecord('synthetic-x', 'not-a-collection')
+  }], { bootstrap: true }));
+  await assertFails(deleteDoc(doc(ownerDb, unsupported)));
 });
 
 test('legacy aggregate snapshot remains unreadable and unwritable', async () => {
@@ -140,8 +269,8 @@ test('legacy aggregate snapshot remains unreadable and unwritable', async () => 
   await assertFails(getDocs(collection(ownerDb, 'users', ownerUid, 'dashboard')));
 });
 
-test('malformed live records are denied on create', async () => {
-  const ref = doc(ownerDb, recordPath());
+test('malformed live records are denied even with a valid guard bootstrap', async () => {
+  const ref = recordPath();
   const valid = liveRecord();
   const invalid = [
     { ...valid, id: 'different-id' },
@@ -155,14 +284,16 @@ test('malformed live records are denied on create', async () => {
   ];
   for (const candidate of invalid) {
     await reset();
-    await assertFails(setDoc(ref, candidate));
+    await assertFails(commitScope(1, [{ path: ref, data: candidate }], { bootstrap: true }));
   }
 });
 
-test('owner can create an initial revision-1 tombstone preserving local deletion history', async () => {
+test('owner can atomically bootstrap a revision-1 tombstone preserving local deletion history', async () => {
   await reset();
   const ref = doc(ownerDb, recordPath());
-  await assertSucceeds(setDoc(ref, tombstone('synthetic-task-1', 'tasks', 1)));
+  await assertSucceeds(commitScope(1, [
+    { path: recordPath(), data: tombstone('synthetic-task-1', 'tasks', 1) }
+  ], { bootstrap: true }));
 
   const created = await assertSucceeds(getDoc(ref));
   assert.deepEqual(
@@ -176,9 +307,9 @@ test('owner can create an initial revision-1 tombstone preserving local deletion
   assert.equal('payload' in created.data(), false);
 });
 
-test('malformed initial tombstones and tombstone creation by unauthenticated or other users are denied', async () => {
+test('malformed initial tombstones are denied without consuming the guard bootstrap', async () => {
   await reset();
-  const ref = doc(ownerDb, recordPath());
+  const path = recordPath();
   const valid = tombstone('synthetic-task-1', 'tasks', 1);
   const malformed = [
     { ...valid, id: 'different-id' },
@@ -195,25 +326,29 @@ test('malformed initial tombstones and tombstone creation by unauthenticated or 
   ];
   for (const candidate of malformed) {
     await reset();
-    await assertFails(setDoc(ref, candidate));
+    await assertFails(commitScope(1, [{ path, data: candidate }], { bootstrap: true }));
   }
-
   await reset();
-  await assertFails(setDoc(doc(anonymousDb, recordPath()), tombstone('synthetic-task-1', 'tasks', 1)));
-  await assertFails(setDoc(doc(otherDb, recordPath()), tombstone('synthetic-task-1', 'tasks', 1)));
+  await assertFails(commitScope(1, [{ path, data: tombstone('synthetic-task-1', 'tasks', 1) }], {
+    bootstrap: true,
+    db: anonymousDb
+  }));
+  await assertFails(commitScope(1, [{ path: recordPath('synthetic-task-1', 'tasks', otherUid), data: tombstone('synthetic-task-1', 'tasks', 1) }], {
+    bootstrap: true,
+    db: otherDb
+  }));
 });
 
 test('an initial tombstone cannot be replaced, edited, deleted, or resurrected', async () => {
   await reset();
   const ref = doc(ownerDb, recordPath());
-  await assertSucceeds(setDoc(ref, tombstone('synthetic-task-1', 'tasks', 1)));
+  await assertSucceeds(commitScope(1, [
+    { path: recordPath(), data: tombstone('synthetic-task-1', 'tasks', 1) }
+  ], { bootstrap: true }));
 
-  // setDoc on the existing ID is an update, not a second create.
-  await assertFails(setDoc(ref, liveRecord('synthetic-task-1', 'tasks', 1)));
-  await assertFails(setDoc(ref, liveRecord('synthetic-task-1', 'tasks', 2)));
-  await assertFails(updateDoc(ref, tombstone('synthetic-task-1', 'tasks', 2)));
-  await assertFails(updateDoc(ref, liveRecord('synthetic-task-1', 'tasks', 2)));
-  await assertFails(updateDoc(ref, liveRecord('synthetic-task-1', 'tasks', 1, { title: 'stale edit' })));
+  await assertFails(commitScope(2, [{ path: recordPath(), data: liveRecord('synthetic-task-1', 'tasks', 2) }]));
+  await assertFails(commitScope(2, [{ path: recordPath(), data: tombstone('synthetic-task-1', 'tasks', 2) }]));
+  await assertFails(updateDoc(ref, { revision: 2 }));
   await assertFails(deleteDoc(ref));
 
   const stored = (await assertSucceeds(getDoc(ref))).data();
@@ -222,14 +357,13 @@ test('an initial tombstone cannot be replaced, edited, deleted, or resurrected',
   assert.equal('payload' in stored, false);
 });
 
-test('a live record can be explicitly tombstoned, and a tombstone cannot be physically deleted or resurrected', async () => {
+test('a live record can be tombstoned atomically, and tombstones cannot be deleted or resurrected', async () => {
   await reset();
   const ref = doc(ownerDb, recordPath());
-  await assertSucceeds(setDoc(ref, liveRecord()));
+  await assertSucceeds(commitScope(1, [{ path: recordPath(), data: liveRecord() }], { bootstrap: true }));
   await assertFails(deleteDoc(ref));
 
-  // A tombstone replaces the live shape; merge-style updates would preserve the payload.
-  await assertSucceeds(setDoc(ref, tombstone()));
+  await assertSucceeds(commitScope(2, [{ path: recordPath(), data: tombstone() }]));
   const deleted = (await assertSucceeds(getDoc(ref))).data();
   assert.equal(deleted.id, 'synthetic-task-1');
   assert.equal(deleted.collection, 'tasks');
@@ -237,15 +371,14 @@ test('a live record can be explicitly tombstoned, and a tombstone cannot be phys
   assert.equal(deleted.deleted, true);
   assert.equal('payload' in deleted, false);
 
-  await assertFails(updateDoc(ref, liveRecord('synthetic-task-1', 'tasks', 3)));
+  await assertFails(commitScope(3, [{ path: recordPath(), data: liveRecord('synthetic-task-1', 'tasks', 3) }]));
   await assertFails(deleteDoc(ref));
-  await assertFails(setDoc(ref, liveRecord('synthetic-task-1', 'tasks', 1)));
+  await assertFails(commitScope(3, [{ path: recordPath(), data: liveRecord('synthetic-task-1', 'tasks', 1) }]));
 });
 
 test('malformed tombstones, non-monotonic revisions, and identity changes are denied', async () => {
   await reset();
-  const ref = doc(ownerDb, recordPath());
-  await assertSucceeds(setDoc(ref, liveRecord()));
+  await assertSucceeds(commitScope(1, [{ path: recordPath(), data: liveRecord() }], { bootstrap: true }));
 
   const invalidTransitions = [
     { ...tombstone(), id: 'different-id' },
@@ -262,8 +395,9 @@ test('malformed tombstones, non-monotonic revisions, and identity changes are de
     { ...liveRecord('synthetic-task-1', 'tasks', 1), payload: { title: 'stale' } }
   ];
   for (const candidate of invalidTransitions) {
-    await assertFails(updateDoc(ref, candidate));
+    await assertFails(commitScope(2, [{ path: recordPath(), data: candidate }]));
   }
+  assert.equal((await getDoc(doc(ownerDb, guardPath))).data().revision, 1);
 });
 
 test('malformed existing live state fails closed instead of being repaired or converted', async () => {
@@ -272,21 +406,7 @@ test('malformed existing live state fails closed instead of being repaired or co
     id: 'synthetic-task-1', collection: 'tasks', revision: 1,
     deleted: false, payload: { title: 'synthetic task' }, extra: 'legacy malformed state', updatedAt: new Date()
   });
-  const ref = doc(ownerDb, recordPath());
-  await assertFails(updateDoc(ref, liveRecord('synthetic-task-1', 'tasks', 2)));
-  await assertFails(updateDoc(ref, tombstone()));
-});
-
-test('simultaneous writes against the same revision allow only one winner', async () => {
-  await reset();
-  const ref = doc(ownerDb, recordPath());
-  await assertSucceeds(setDoc(ref, liveRecord()));
-  const writeA = updateDoc(ref, liveRecord('synthetic-task-1', 'tasks', 2, { title: 'writer A' }));
-  const writeB = updateDoc(ref, liveRecord('synthetic-task-1', 'tasks', 2, { title: 'writer B' }));
-  const results = await Promise.allSettled([writeA, writeB]);
-  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
-  assert.equal(results.filter(result => result.status === 'rejected').length, 1);
-  const finalRecord = (await getDoc(ref)).data();
-  assert.equal(finalRecord.revision, 2);
-  assert.ok(['writer A', 'writer B'].includes(finalRecord.payload.title));
+  await seedGuard(1);
+  await assertFails(commitScope(2, [{ path: recordPath(), data: liveRecord('synthetic-task-1', 'tasks', 2) }]));
+  await assertFails(commitScope(2, [{ path: recordPath(), data: tombstone() }]));
 });
