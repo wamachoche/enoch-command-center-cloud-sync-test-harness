@@ -1,0 +1,46 @@
+other session detects a newer remote revision.
+    await a.setOffline(true);
+    await waitForStatus(p1, /Offline/);
+    await p1.locator('#edit-local').click();
+    await p1.waitForFunction(() => document.querySelector('#local-json').textContent.includes('local edit'));
+    assert.equal((await readCloud(p2)).revision, 1);
+    await a.setOffline(false);
+    await waitForStatus(p1, /Synced · revision 2/);
+    await waitForStatus(p2, /Cloud changed on another device/);
+
+    // Explicit restore choice keeps a recovery backup before replacing device data.
+    await p2.locator('#cloud-review').click();
+    await p2.getByRole('dialog').waitFor({ state: 'visible' });
+    assert.match(await p2.locator('#cloud-dialog-title').textContent(), /Choose which data to keep/);
+    const downloadPromise = p2.waitForEvent('download', { timeout: 10000 });
+    await p2.getByRole('button', { name: 'Restore cloud here' }).click();
+    const download = await downloadPromise;
+    assert.match(download.suggestedFilename(), /before-cloud-restore/);
+    await waitForStatus(p2, /Synced · revision 2/);
+    const backup = await p2.evaluate(() => {
+      const key = Object.keys(localStorage).find(k => k.startsWith('enoch-cc-data::backup::before-cloud-restore::'));
+      return key ? JSON.parse(localStorage.getItem(key)) : null;
+    });
+    assert.ok(backup, 'restore must preserve the pre-restore local snapshot');
+    assert.equal(backup.tasks[0].title, 'Synthetic seed task');
+    assert.match(await p2.locator('#local-json').textContent(), /local edit/);
+
+    // A competing revision pauses stale writes; "Not now" leaves local edits intact.
+    await p2.locator('#edit-local').click();
+    await waitForStatus(p2, /Synced · revision 3/);
+    await waitForStatus(p1, /Cloud changed on another device/);
+    await p1.locator('#edit-local').click();
+    await p1.waitForFunction(() => JSON.parse(document.querySelector('#local-json').textContent).tasks[0].title === 'Synthetic seed task | local edit | local edit');
+    await p1.locator('#edit-local').click();
+    await p1.waitForFunction(() => JSON.parse(document.querySelector('#local-json').textContent).tasks[0].title === 'Synthetic seed task | local edit | local edit | local edit');
+    const staleLocal = await p1.locator('#local-json').textContent();
+    assert.match(staleLocal, /local edit/);
+    assert.equal((await readCloud(p1)).revision, 3, 'conflicted stale client must not overwrite Firestore');
+    await p1.locator('#cloud-review').click();
+    await p1.getByRole('dialog').waitFor({ state: 'visible' });
+    await p1.getByRole('button', { name: 'Not now' }).click();
+    await waitForStatus(p1, /cloud sync is not enabled|Local only/);
+    assert.equal(await p1.locator('#local-json').textContent(), staleLocal, 'cancel must preserve local data byte-for-byte');
+    cloud = await readCloud(p2);
+    assert.equal(cloud.revision, 3);
+    assert.equal(blockedRequests.length, 0, `non-emulator requests were blocked: ${blockedRequests.join(', 
