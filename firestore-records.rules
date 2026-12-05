@@ -14,6 +14,41 @@ service cloud.firestore {
       ];
     }
 
+    function guardPath(userId) {
+      return /databases/$(database)/documents/users/$(userId)/recordScopes/records;
+    }
+
+    function guardShape(data) {
+      return data.keys().hasAll(['revision', 'updatedAt'])
+        && data.keys().hasOnly(['revision', 'updatedAt'])
+        && data.revision is int
+        && data.revision > 0
+        && data.updatedAt is timestamp;
+    }
+
+    // Every record mutation must be committed in the same Firestore atomic
+    // write as exactly one scope-guard transition. This makes an insert or
+    // update after a complete-scope read conflict with any concurrent writer.
+    // The missing-guard branch is bootstrap-only: it admits guard revision 1.
+    function matchingGuardTransition(userId) {
+      let path = guardPath(userId);
+      return (
+          exists(path)
+          && existsAfter(path)
+          && guardShape(get(path).data)
+          && guardShape(getAfter(path).data)
+          && getAfter(path).data.revision == get(path).data.revision + 1
+          && getAfter(path).data.updatedAt == request.time
+        )
+        || (
+          !exists(path)
+          && existsAfter(path)
+          && guardShape(getAfter(path).data)
+          && getAfter(path).data.revision == 1
+          && getAfter(path).data.updatedAt == request.time
+        );
+    }
+
     function liveShape(recordId, collectionName, data) {
       return data.keys().hasAll([
           'id', 'collection', 'revision', 'deleted', 'payload', 'updatedAt'
@@ -55,19 +90,37 @@ service cloud.firestore {
       return liveShape(recordId, collectionName, resource.data);
     }
 
+    match /users/{userId}/recordScopes/records {
+      allow get, list: if isOwner(userId);
+
+      // A standalone monotonic bump is harmless to data integrity: it only
+      // forces stale complete-scope writers to retry. Record mutations still
+      // require a matching old/new guard state in their own atomic commit.
+      allow create: if isOwner(userId)
+        && guardShape(request.resource.data)
+        && request.resource.data.revision == 1
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && guardShape(resource.data)
+        && guardShape(request.resource.data)
+        && request.resource.data.revision == resource.data.revision + 1
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
     match /users/{userId}/records/{collectionName}/items/{recordId} {
       // Both direct gets and per-collection queries are owner-only. There is
       // no collection-group or cross-owner read grant.
       allow get, list: if isOwner(userId)
         && supportedCollection(collectionName);
 
-      // A new document may be an initial live record or a validated local
-      // deletion marker being preserved during migration. The request-time
-      // timestamp proves the marker is newly recorded, not backdated by a
-      // client. Existing tombstones cannot be updated or resurrected because
-      // update requires storedLive, and physical deletion remains forbidden.
+      // New live records and local deletion history both require guard
+      // bootstrap (revision 1) or a one-step bump in the same atomic commit.
       allow create: if isOwner(userId)
         && supportedCollection(collectionName)
+        && matchingGuardTransition(userId)
         && (
           (
             liveShape(recordId, collectionName, request.resource.data)
@@ -82,12 +135,11 @@ service cloud.firestore {
           )
         );
 
-      // Optimistic concurrency: each accepted mutation advances exactly one
-      // revision from the currently stored live document. Firestore evaluates
-      // rules against the current server value, so competing stale revisions
-      // cannot both commit.
+      // Optimistic concurrency: accepted mutations advance exactly one record
+      // revision and exactly one shared owner-scope revision atomically.
       allow update: if isOwner(userId)
         && supportedCollection(collectionName)
+        && matchingGuardTransition(userId)
         && storedLive(recordId, collectionName)
         && (
           (
@@ -103,8 +155,7 @@ service cloud.firestore {
           )
         );
 
-      // Physical deletion would erase the server-side evidence. Clients must
-      // replace a live document with the explicit tombstone shape instead.
+      // Physical deletion would erase server-side evidence.
       allow delete: if false;
     }
 
