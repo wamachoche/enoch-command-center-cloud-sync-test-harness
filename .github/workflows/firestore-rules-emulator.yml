@@ -24,8 +24,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Restore isolated SDK test snapshot
         run: |
-          tar -xzf firebase-sdk-e2e-snapshot.tgz
-          rm firebase-sdk-e2e-snapshot.tgz
+          tar -xzf firebase-sdk-e2e-snapshot-v2.tgz
+          rm firebase-sdk-e2e-snapshot-v2.tgz
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
