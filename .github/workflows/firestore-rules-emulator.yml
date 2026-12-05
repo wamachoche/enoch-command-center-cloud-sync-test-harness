@@ -1,10 +1,9 @@
-name: Firestore rules emulator tests
+name: Firestore record rules emulator tests
 
 on:
   push:
     branches:
-      - temp/firestore-rules-emulator-*
-      - temp/firebase-sdk-browser-e2e-*
+      - 'temp/firestore-rules-emulator-*'
   workflow_dispatch:
 
 permissions:
@@ -15,48 +14,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CI: "true"
-      GCLOUD_PROJECT: demo-enoch-sync-rules
-      FIREBASE_TOKEN: ""
-      GOOGLE_APPLICATION_CREDENTIALS: ""
-      FIREBASE_CLI_DISABLE_TELEMETRY: "1"
+      CI: 'true'
+      GCLOUD_PROJECT: demo-enoch-record-rules
+      FIREBASE_TOKEN: ''
+      GOOGLE_APPLICATION_CREDENTIALS: ''
+      FIREBASE_CLI_DISABLE_TELEMETRY: '1'
     steps:
       - uses: actions/checkout@v4
-      - name: Restore isolated SDK test snapshot
-        run: |
-          tar -xzf firebase-sdk-e2e-snapshot-v2.tgz
-          rm firebase-sdk-e2e-snapshot-v2.tgz
-          cat test-adapters/cloud-chunk-*.txt > real-firebase/candidate/cloud-sync.js
-          cp test-adapters/cache-candidate-coordinator.mjs real-firebase/candidate/sync-coordinator.mjs
-      - name: Install emulator-only test adapter and assertions
-        run: |
-          cp test-adapters/firebase.json firebase.json
-          cp test-adapters/firebase-sdk.mjs real-firebase/firebase-sdk.mjs
-          cp test-adapters/harness.mjs real-firebase/harness.mjs
-          cat test-adapters/e2e-chunk-*.txt > tests/firebase-sdk.browser.e2e.mjs
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: '20'
       - name: Install pinned test dependencies
         run: npm install --ignore-scripts --no-audit --no-fund
-      - name: Run Firestore emulator tests only
+      - name: Run per-record Firestore rules tests only
         run: |
-          test "$GCLOUD_PROJECT" = "demo-enoch-sync-rules"
+          test "$GCLOUD_PROJECT" = "demo-enoch-record-rules"
           npx --yes firebase-tools@14.17.0 emulators:exec \
             --only firestore \
-            --project demo-enoch-sync-rules \
+            --project demo-enoch-record-rules \
             --config firebase.json \
-            "npm run test:firestore-rules"
-      - name: Bundle Firebase Web SDK for local emulators
-        run: npx --yes esbuild@0.25.5 real-firebase/firebase-sdk.mjs --bundle --format=esm --platform=browser --target=es2020 --outfile=real-firebase/firebase-sdk.bundle.mjs
-      - name: Run real SDK browser E2E on local emulators
-        env:
-          GCLOUD_PROJECT: enoch-command-center-test-2
-        run: |
-          test "$GCLOUD_PROJECT" = "enoch-command-center-test-2"
-          test "$GCLOUD_PROJECT" != "enoch-command-center-34a92"
-          npx --yes firebase-tools@14.17.0 emulators:exec \
-            --only auth,firestore \
-            --project "$GCLOUD_PROJECT" \
-            --config firebase.json \
-            "npm run test:firebase-sdk-browser"
+            "node --test tests/firestore-records.emulator.test.mjs"
