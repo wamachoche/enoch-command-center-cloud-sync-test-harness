@@ -1,8 +1,8 @@
 import { firebaseConfig } from './firebase-config.test.mjs';
 import { TEST_PROJECT_ID, validateTestFirebaseConfig } from './test-project-guard.mjs';
-import { OWNER_UID, WRONG_USER_APP_NAME, isEligibleAlternateUser, classifyReadOutcome, safeSignInDiagnostic } from './wrong-user-read-safety.mjs?v=20261205-auth-resolver';
+import { OWNER_UID, WRONG_USER_APP_NAME, classifyAlternateUser, isEligibleAlternateUser, classifyReadOutcome, safeSignInDiagnostic } from './wrong-user-read-safety.mjs?v=20261205-account-chooser';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import { initializeAuth, inMemoryPersistence, browserPopupRedirectResolver, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js?v=20261205-auth-resolver';
+import { initializeAuth, inMemoryPersistence, browserPopupRedirectResolver, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js?v=20261205-account-chooser';
 import { getFirestore, doc, getDocFromServer } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 const config = validateTestFirebaseConfig(firebaseConfig);
@@ -30,14 +30,24 @@ function updateControls() {
 
 $('#sign-in').addEventListener('click', async () => {
   $('#sign-in').disabled = true;
-  status('Opening Google sign-in…');
+  status('Opening Google account chooser…');
   try {
-    const result = await signInWithPopup(auth, new GoogleAuthProvider());
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const result = await signInWithPopup(auth, provider);
     if (!isEligibleAlternateUser(result.user)) {
+      const reason = classifyAlternateUser(result.user);
       await signOut(auth);
       alternateUserReady = false;
       updateControls();
-      status('Blocked: use a verified Google account other than the owner account. No document was read.', 'error');
+      const messages = {
+        owner: 'Blocked: the selected account is the dashboard owner. Choose a different Google account in the chooser, or add another account there. No document was read.',
+        unverified: 'Blocked: this Google account is not verified. Choose a verified Google account or complete account verification, then retry. No document was read.',
+        'not-google': 'Blocked: this sign-in is not linked to Google. Choose a Google account in the chooser, or add one there. No document was read.',
+        incomplete: 'Blocked: required Google account details are missing. Retry and choose a verified Google account, or add one in the chooser. No document was read.',
+        unknown: 'Blocked: Google account details could not be confirmed. Retry and choose a different verified Google account. No document was read.'
+      };
+      status(messages[reason] || messages.unknown, 'error');
       return;
     }
     alternateUserReady = true;

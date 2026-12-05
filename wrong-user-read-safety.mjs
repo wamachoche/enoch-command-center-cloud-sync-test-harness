@@ -2,9 +2,36 @@ export const OWNER_EMAIL = 'enochmuuo691@gmail.com';
 export const OWNER_UID = 'ooh6ilmxWDPLsNHg5bNW8mkEyei2';
 export const WRONG_USER_APP_NAME = 'cc-wrong-user-read-only-enoch-command-center-test-2';
 
+export function classifyAlternateUser(user) {
+  if (!user || typeof user !== 'object') return 'incomplete';
+
+  let email;
+  let providers;
+  let verified;
+  try {
+    email = typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+    providers = user.providerData;
+    verified = user.emailVerified;
+  } catch {
+    return 'unknown';
+  }
+
+  if (!email) return 'incomplete';
+  if (email === OWNER_EMAIL.toLowerCase()) return 'owner';
+
+  if (!Array.isArray(providers) || providers.length === 0) return 'incomplete';
+  if (!providers.some(provider => provider && provider.providerId === 'google.com')) {
+    return providers.every(provider => provider && typeof provider.providerId === 'string' && provider.providerId)
+      ? 'not-google'
+      : 'unknown';
+  }
+  if (verified === false) return 'unverified';
+  if (verified !== true) return 'incomplete';
+  return 'alternate';
+}
+
 export function isEligibleAlternateUser(user) {
-  const email = typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
-  return Boolean(user && email && email !== OWNER_EMAIL.toLowerCase() && user.emailVerified === true);
+  return classifyAlternateUser(user) === 'alternate';
 }
 
 export function classifyReadOutcome(snapshot, error) {
