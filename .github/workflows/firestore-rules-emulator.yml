@@ -33,7 +33,7 @@ jobs:
           cp test-adapters/firebase.json firebase.json
           cp test-adapters/firebase-sdk.mjs real-firebase/firebase-sdk.mjs
           cp test-adapters/harness.mjs real-firebase/harness.mjs
-          cp test-adapters/firebase-sdk.browser.e2e.mjs tests/firebase-sdk.browser.e2e.mjs
+          cat test-adapters/e2e-chunk-*.txt > tests/firebase-sdk.browser.e2e.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
