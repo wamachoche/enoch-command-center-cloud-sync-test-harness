@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
 
 const rules = await readFile(new URL('../firestore.rules', import.meta.url), 'utf8');
 const ownerEmailClaim = rules.match(/request\.auth\.token\.email == '([^']+)'/)?.[1];
@@ -56,7 +56,7 @@ test('alternate user and anonymous clients cannot read or write the owner docume
   await reset();
   await seed();
   for (const db of [otherDb, anonymousDb]) {
-    const ref = doc(db, ownerPath);
+    const ref = doc(collection(db, `users/${ownerUid}/dashboard`), 'state');
     await assertFails(getDoc(ref));
     await assertFails(setDoc(ref, baseState()));
     await assertFails(updateDoc(ref, { revision: 2 }));
@@ -66,7 +66,7 @@ test('alternate user and anonymous clients cannot read or write the owner docume
 test('listing dashboard documents and deleting the state document are denied', async () => {
   await reset();
   await seed();
-  const dashboardCollection = doc(ownerDb, ownerPath).parent;
+  const dashboardCollection = collection(ownerDb, `users/${ownerUid}/dashboard`);
   await assertFails(getDocs(dashboardCollection));
   await assertFails(deleteDoc(doc(ownerDb, ownerPath)));
 });
