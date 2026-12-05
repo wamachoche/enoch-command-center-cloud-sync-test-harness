@@ -1,0 +1,60 @@
+window.commandCenterData.get(); }
+function downloadBackup(data, suffix, uniqueTag) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `enoch-command-center-${suffix}-${new Date().toISOString().slice(0, 10)}-${uniqueTag}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function preserveBackup(data, suffix) {
+  // Keep every browser-local recovery copy; never reuse a fixed per-purpose key.
+  try {
+    const key = createUniqueBackupKey(localStorage, STORAGE_KEY, suffix);
+    localStorage.setItem(key, JSON.stringify(data));
+    downloadBackup(data, suffix, key.split('::').slice(-2).join('-'));
+  } catch (e) { throw new Error(`Safety backup could not be stored; action cancelled (${e.message}).`); }
+}
+function showChoice(title, description, choices) {
+  return new Promise(resolve => {
+    const dlg = $('#cloud-dialog');
+    $('#cloud-dialog-title').textContent = title;
+    $('#cloud-dialog-description').textContent = description;
+    const actions = $('#cloud-dialog-actions'); actions.replaceChildren();
+    for (const item of choices) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = item.label;
+      b.className = item.primary ? 'btn-primary' : 'btn-secondary';
+      b.addEventListener('click', () => { dlg.close(); resolve(item.value); }, { once: true });
+      actions.appendChild(b);
+    }
+    dlg.oncancel = e => { e.preventDefault(); dlg.close(); resolve(null); };
+    dlg.showModal();
+  });
+}
+function updateStatus() {
+  setButtons();
+  if (stagingConfigBlockReason(firebaseConfig)) {
+    setStatus('Cloud sync locked · staging test project required; your entries stay local.', 'warn');
+    return;
+  }
+  if (!state.user) {
+    setStatus('Local only · your entries stay on this device.');
+    return;
+  }
+  if (!navigator.onLine) { setStatus('Offline · edits are saved locally and waiting to sync.', 'warn'); return; }
+  if (state.lastError) { setStatus(`Cloud status unavailable · ${state.lastError}`, 'error'); return; }
+  if (state.conflict) { setStatus('Cloud changed on another device · local edits are safe but paused until you review.', 'warn'); return; }
+  if (state.mode === 'decision') { setStatus('Signed in · choose how to handle this device and the cloud copy.', 'warn'); return; }
+  if (state.mode === 'localOnly') { setStatus('Signed in · cloud sync is not enabled; this device remains local-only.', 'warn'); return; }
+  if (state.dirty) { setStatus('Unsynced changes · retrying when online.', 'warn'); return; }
+  setStatus(`Synced · revision ${state.baseRevision} · ${state.user.email}`, 'ok');
+}
+function startListener() {
+  if (state.unsubscribe) state.unsubscribe();
+  state.unsubscribe = state.sdk.onSnapshot(state.ref, { includeMetadataChanges: true }, snap => {
+    if (!snap.exists()) {
+      // A cache miss or pending local delete can precede the server's actual
+      // state. Only a server-confirmed absence is a real deletion conflict.
+      if (isServerConfirmedAbsence(snap) && state.b
