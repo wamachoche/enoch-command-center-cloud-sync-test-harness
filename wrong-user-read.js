@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.test.mjs';
 import { TEST_PROJECT_ID, validateTestFirebaseConfig } from './test-project-guard.mjs';
-import { OWNER_UID, WRONG_USER_APP_NAME, isEligibleAlternateUser, classifyReadOutcome } from './wrong-user-read-safety.mjs';
+import { OWNER_UID, WRONG_USER_APP_NAME, isEligibleAlternateUser, classifyReadOutcome, safeSignInDiagnostic } from './wrong-user-read-safety.mjs';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { initializeAuth, inMemoryPersistence, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFirestore, doc, getDocFromServer } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -17,24 +17,6 @@ function status(message, kind = 'neutral') {
   const el = $('#status');
   el.textContent = message;
   el.dataset.kind = kind;
-}
-
-// Expose only known Firebase Auth failure categories. Never render the raw error,
-// its message, or any identity/provider details into the page.
-function safeAuthErrorMessage(error) {
-  const code = typeof error?.code === 'string' ? error.code : '';
-  const messages = {
-    'auth/popup-blocked': 'The browser blocked the sign-in pop-up.',
-    'auth/popup-closed-by-user': 'The sign-in pop-up was closed before sign-in finished.',
-    'auth/cancelled-popup-request': 'The sign-in pop-up request was cancelled.',
-    'auth/network-request-failed': 'A network error interrupted sign-in.',
-    'auth/unauthorized-domain': 'This page domain is not authorized for sign-in in the test project.',
-    'auth/operation-not-allowed': 'Google sign-in is not enabled in the test project.',
-    'auth/account-exists-with-different-credential': 'This account is registered with a different sign-in method.'
-  };
-  const description = messages[code];
-  const safeCode = Object.hasOwn(messages, code) ? ` (${code})` : '';
-  return `${description || 'Sign-in did not complete.'}${safeCode} No document was read; nothing was changed.`;
 }
 
 function updateControls() {
@@ -61,7 +43,7 @@ $('#sign-in').addEventListener('click', async () => {
   } catch (error) {
     alternateUserReady = false;
     updateControls();
-    status(safeAuthErrorMessage(error), 'error');
+    status(safeSignInDiagnostic(error), 'error');
   }
 });
 
