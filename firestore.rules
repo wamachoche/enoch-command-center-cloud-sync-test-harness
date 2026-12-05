@@ -25,15 +25,45 @@ service cloud.firestore {
           && request.resource.data.data.settings is map
           && request.resource.data.data.syncTombstones is list;
       }
+      // Rules cannot iterate arbitrary row lists to prove a tombstone matches each removed ID.
+      // Until the schema uses per-record documents or another verifiable deletion model,
+      // only append-only row lists and an empty immutable tombstone list are allowed.
+      // Size checks also prevent duplicate-list shrinkage that hasAll alone would miss.
+      function appendOnlyRows() {
+        return request.resource.data.data.tasks.size() >= resource.data.data.tasks.size()
+            && request.resource.data.data.tasks.hasAll(resource.data.data.tasks)
+          && request.resource.data.data.jobs.size() >= resource.data.data.jobs.size()
+            && request.resource.data.data.jobs.hasAll(resource.data.data.jobs)
+          && request.resource.data.data.projects.size() >= resource.data.data.projects.size()
+            && request.resource.data.data.projects.hasAll(resource.data.data.projects)
+          && request.resource.data.data.portfolio.size() >= resource.data.data.portfolio.size()
+            && request.resource.data.data.portfolio.hasAll(resource.data.data.portfolio)
+          && request.resource.data.data.trades.size() >= resource.data.data.trades.size()
+            && request.resource.data.data.trades.hasAll(resource.data.data.trades)
+          && request.resource.data.data.money.size() >= resource.data.data.money.size()
+            && request.resource.data.data.money.hasAll(resource.data.data.money)
+          && request.resource.data.data.activity.size() >= resource.data.data.activity.size()
+            && request.resource.data.data.activity.hasAll(resource.data.data.activity);
+      }
       allow get: if isOwner();
       allow list: if false;
-      allow create: if isOwner() && validState();
+      allow create: if isOwner() && validState()
+        && request.resource.data.data.syncTombstones.size() == 0;
       allow update: if isOwner() && validState()
         && resource.data.revision is int
         && request.resource.data.revision == resource.data.revision + 1
         && resource.data.data is map
+        && resource.data.data.tasks is list
+        && resource.data.data.jobs is list
+        && resource.data.data.projects is list
+        && resource.data.data.portfolio is list
+        && resource.data.data.trades is list
+        && resource.data.data.money is list
+        && resource.data.data.activity is list
         && resource.data.data.syncTombstones is list
-        && request.resource.data.data.syncTombstones.hasAll(resource.data.data.syncTombstones);
+        && resource.data.data.syncTombstones.size() == 0
+        && request.resource.data.data.syncTombstones.size() == 0
+        && appendOnlyRows();
       allow delete: if false;
     }
   }
