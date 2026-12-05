@@ -51,9 +51,14 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-function waitForStatus(page, pattern) {
-  return page.waitForFunction(source => new RegExp(source).test(document.querySelector('#cloud-status')?.textContent || ''),
-    pattern.source, { timeout: 20000 });
+async function waitForStatus(page, pattern) {
+  try {
+    await page.waitForFunction(source => new RegExp(source).test(document.querySelector('#cloud-status')?.textContent || ''),
+      pattern.source, { timeout: 20000 });
+  } catch (error) {
+    const status = await page.locator('#cloud-status').textContent();
+    throw new Error(`Timed out waiting for ${pattern}: current status=${JSON.stringify(status)}; ${error.message}`);
+  }
 }
 async function signInOwner(page) {
   // Candidate button uses its normal auth entry point; the test-only adapter
