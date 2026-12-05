@@ -1,0 +1,49 @@
+{
+        if (state.authReadyResolve) { state.authReadyResolve(); state.authReadyResolve = null; }
+        if (user && user.email === OWNER_EMAIL) {
+          if (state.user?.uid === user.uid) return;
+          // A changed auth identity invalidates any pending first-sync decision.
+          if (state.mode === 'decision') state.mode = 'localOnly';
+          state.user = user;
+          state.ref = state.sdk.doc(state.db, 'users', user.uid, 'dashboard', 'state');
+          decideFirstSync();
+        } else {
+          state.user = null; state.ref = null;
+          if (state.mode === 'decision') state.mode = 'local';
+          updateStatus();
+          if (user) { state.lastError = `Use the owner Google account (${OWNER_EMAIL}).`; setStatus(state.lastError, 'error'); state.sdk.signOut(state.auth); }
+        }
+      });
+    } catch (e) { state.lastError = e.message; setStatus(`Firebase setup error: ${e.message}`, 'error'); return; }
+  }
+  if (state.authReady) await state.authReady;
+  if (state.user) return;
+  try {
+    const cred = await state.sdk.signInWithPopup(state.auth, new state.sdk.GoogleAuthProvider());
+    if (cred.user.email !== OWNER_EMAIL) { await state.sdk.signOut(state.auth); state.lastError = `Use the owner Google account (${OWNER_EMAIL}).`; setStatus(state.lastError, 'error'); return; }
+    // onAuthStateChanged owns initialization for both fresh and returning sessions.
+  } catch (e) { state.lastError = e.message; setStatus(`Sign-in failed: ${e.message}`, 'error'); }
+});
+$('#cloud-sign-out').addEventListener('click', async () => {
+  // Do not let a concurrent sign-out invalidate an active first-sync decision.
+  if (state.mode === 'decision') return;
+  const version = snapshotGuard.capture();
+  const wasDirty = state.dirty;
+  if (state.dirty && !state.conflict) {
+    const answer = await showChoice('Unsynced changes', 'Sign out now and keep those changes only on this device?', [{ label: 'Sign out, keep local', value: 'yes', primary: true }, { label: 'Cancel', value: 'no' }]);
+    if (answer !== 'yes') return;
+  }
+  if (state.unsubscribe) state.unsubscribe(); state.unsubscribe = null;
+  await state.sdk.signOut(state.auth); state.user = null; state.mode = 'local'; state.remote = null;
+  state.dirty = wasDirty || !snapshotGuard.isCurrent(version); state.conflict = false; updateStatus();
+});
+$('#cloud-review').addEventListener('click', () => decideFirstSync());
+$('#cloud-retry').addEventListener('click', async () => {
+  if (state.conflict) { await decideFirstSync(); return; }
+  if (!navigator.onLine) { updateStatus(); return; }
+  if (state.dirty && state.mode === 'ready') queueWrite(currentData());
+  else await decideFirstSync();
+});
+window.addEventListener('online', () => { state.lastError = ''; if (state.dirty && state.mode === 'ready' && !state.conflict) queueWrite(currentData()); updateStatus(); });
+window.addEventListener('offline', updateStatus);
+updateStatus();
