@@ -20,12 +20,14 @@ const baseState = () => ({
 });
 let env;
 let ownerDb;
+let ownerDbSecond;
 let otherDb;
 let anonymousDb;
 
 before(async () => {
   env = await initializeTestEnvironment({ projectId, firestore: { rules } });
   ownerDb = env.authenticatedContext(ownerUid, { email: ownerEmailClaim, email_verified: true }).firestore();
+  ownerDbSecond = env.authenticatedContext(ownerUid, { email: ownerEmailClaim, email_verified: true }).firestore();
   otherDb = env.authenticatedContext('synthetic-alternate', { email: 'alternate@example.invalid', email_verified: true }).firestore();
   anonymousDb = env.unauthenticatedContext().firestore();
 });
@@ -98,4 +100,67 @@ test('valid tombstones may be added but existing deletion history cannot be remo
     data: { ...baseState().data, syncTombstones: [tombstone, { collection: 'jobs', id: 'synthetic-deleted-job' }] }
   }));
   await assertFails(updateDoc(ref, { revision: 3, data: { ...baseState().data, syncTombstones: [] } }));
+});
+
+test('two independent owner clients racing from one revision cannot both overwrite cloud state', async () => {
+  await reset();
+  const initialData = { ...baseState().data, tasks: [{ id: 'synthetic-shared', title: 'Initial' }] };
+  await seed({ revision: 1, data: initialData });
+  const refA = doc(ownerDb, ownerPath);
+  const refB = doc(ownerDbSecond, ownerPath);
+  const [snapshotA, snapshotB] = await Promise.all([getDoc(refA), getDoc(refB)]);
+  assert.equal(snapshotA.data().revision, 1);
+  assert.equal(snapshotB.data().revision, 1);
+
+  const write = (ref, title) => updateDoc(ref, {
+    revision: 2,
+    data: { ...initialData, tasks: [{ id: 'synthetic-shared', title }] },
+    updatedAt: Date.now()
+  });
+  const results = await Promise.allSettled([write(refA, 'Client A'), write(refB, 'Client B')]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(results.filter(result => result.status === 'rejected').length, 1);
+  const finalState = (await getDoc(refA)).data();
+  assert.equal(finalState.revision, 2);
+  assert.ok(['Client A', 'Client B'].includes(finalState.data.tasks[0].title));
+});
+
+test('a stale second client cannot restore a deleted synthetic row; a current recovery write preserves its tombstone', async () => {
+  await reset();
+  const deletedTask = { id: 'synthetic-to-delete', title: 'Synthetic old row' };
+  const survivor = { id: 'synthetic-survivor', title: 'Synthetic survivor' };
+  const initialData = { ...baseState().data, tasks: [deletedTask, survivor] };
+  await seed({ revision: 1, data: initialData });
+  const refA = doc(ownerDb, ownerPath);
+  const refB = doc(ownerDbSecond, ownerPath);
+  const [beforeDelete, staleBackup] = await Promise.all([getDoc(refA), getDoc(refB)]);
+  assert.equal(beforeDelete.data().revision, 1);
+  assert.equal(staleBackup.data().revision, 1);
+
+  const tombstone = { collection: 'tasks', id: deletedTask.id };
+  const afterDelete = {
+    ...initialData,
+    tasks: [survivor],
+    syncTombstones: [tombstone]
+  };
+  await assertSucceeds(updateDoc(refA, { revision: 2, data: afterDelete }));
+
+  // Simulate a disconnected device trying to upload its old backup at the stale base revision.
+  await assertFails(updateDoc(refB, { revision: 2, data: staleBackup.data().data }));
+  const current = (await getDoc(refB)).data();
+  assert.equal(current.revision, 2);
+  assert.deepEqual(current.data.syncTombstones, [tombstone]);
+  assert.deepEqual(current.data.tasks, [survivor]);
+
+  // Recovery from the current base may add a new synthetic row, but must carry deletion history forward.
+  const recoveredData = {
+    ...current.data,
+    tasks: [survivor, { id: 'synthetic-restored-safe', title: 'Recovered non-deleted row' }],
+    syncTombstones: [tombstone]
+  };
+  await assertSucceeds(updateDoc(refB, { revision: 3, data: recoveredData }));
+  const recovered = (await getDoc(refA)).data();
+  assert.equal(recovered.revision, 3);
+  assert.deepEqual(recovered.data.syncTombstones, [tombstone]);
+  assert.deepEqual(recovered.data.tasks.map(task => task.id), ['synthetic-survivor', 'synthetic-restored-safe']);
 });
