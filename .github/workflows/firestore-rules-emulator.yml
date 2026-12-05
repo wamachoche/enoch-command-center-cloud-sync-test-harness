@@ -26,8 +26,8 @@ jobs:
           node-version: '20'
       - name: Install pinned test dependencies
         run: npm install --ignore-scripts --no-audit --no-fund
-      - name: Install Chromium for browser end-to-end tests
-        run: npx playwright install chromium
+      - name: Verify runner Chrome for browser end-to-end tests
+        run: google-chrome --version
       - name: Run isolated Chromium sync scenarios
         run: npm run test:browser-e2e
       - name: Run Firestore emulator tests only
