@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email == 'enochmuuo691@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function supportedCollection(collectionName) {
+      return collectionName in [
+        'tasks', 'jobs', 'projects', 'portfolio', 'trades', 'money', 'activity'
+      ];
+    }
+
+    function liveShape(recordId, collectionName, data) {
+      return data.keys().hasAll([
+          'id', 'collection', 'revision', 'deleted', 'payload', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'collection', 'revision', 'deleted', 'payload', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == recordId
+        && data.collection is string
+        && data.collection == collectionName
+        && data.revision is int
+        && data.revision > 0
+        && data.deleted is bool
+        && data.deleted == false
+        && data.payload is map
+        && data.updatedAt is timestamp;
+    }
+
+    function tombstoneShape(recordId, collectionName, data) {
+      return data.keys().hasAll([
+          'id', 'collection', 'revision', 'deleted', 'deletedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'collection', 'revision', 'deleted', 'deletedAt'
+        ])
+        && data.id is string
+        && data.id == recordId
+        && data.collection is string
+        && data.collection == collectionName
+        && data.revision is int
+        && data.revision > 0
+        && data.deleted is bool
+        && data.deleted == true
+        && data.deletedAt is timestamp;
+    }
+
+    function storedLive(recordId, collectionName) {
+      return liveShape(recordId, collectionName, resource.data);
+    }
+
+    match /users/{userId}/records/{collectionName}/{recordId} {
+      // Both direct gets and per-collection queries are owner-only. There is
+      // no collection-group or cross-owner read grant.
+      allow get, list: if isOwner(userId)
+        && supportedCollection(collectionName);
+
+      // New documents are always live. A tombstone can only be reached by
+      // transitioning an existing live record, so deleted IDs cannot be
+      // created as tombstones or resurrected after deletion.
+      allow create: if isOwner(userId)
+        && supportedCollection(collectionName)
+        && liveShape(recordId, collectionName, request.resource.data)
+        && request.resource.data.revision == 1
+        && request.resource.data.updatedAt == request.time;
+
+      // Optimistic concurrency: each accepted mutation advances exactly one
+      // revision from the currently stored live document. Firestore evaluates
+      // rules against the current server value, so competing stale revisions
+      // cannot both commit.
+      allow update: if isOwner(userId)
+        && supportedCollection(collectionName)
+        && storedLive(recordId, collectionName)
+        && (
+          (
+            liveShape(recordId, collectionName, request.resource.data)
+            && request.resource.data.revision == resource.data.revision + 1
+            && request.resource.data.updatedAt == request.time
+          )
+          ||
+          (
+            tombstoneShape(recordId, collectionName, request.resource.data)
+            && request.resource.data.revision == resource.data.revision + 1
+            && request.resource.data.deletedAt == request.time
+          )
+        );
+
+      // Physical deletion would erase the server-side evidence. Clients must
+      // replace a live document with the explicit tombstone shape instead.
+      allow delete: if false;
+    }
+
+    // The old aggregate snapshot has no safe per-row deletion proof and is
+    // intentionally not a migration source or writable compatibility path.
+    match /users/{userId}/dashboard/{docId} {
+      allow read, write: if false;
+    }
+  }
+}
