@@ -21,6 +21,9 @@ candidateSource = candidateSource.replace(configPattern, `const firebaseConfig =
   appId: '1:000000000000:web:synthetic-e2e',
   deploymentMode: 'staging'
 };`);
+const ownerPattern = /const OWNER_EMAIL\s*=\s*['"][^'"]+['"];?/;
+assert.match(candidateSource, ownerPattern, 'candidate owner guard injection point must still exist');
+candidateSource = candidateSource.replace(ownerPattern, `const OWNER_EMAIL = '${ownerEmail}';`);
 for (const service of ['app', 'auth', 'firestore']) {
   const remoteSdkUrl = `https://www.gstatic.com/firebasejs/10.14.1/firebase-${service}.js`;
   assert.ok(candidateSource.includes(remoteSdkUrl), `expected candidate Firebase SDK import ${service}`);
