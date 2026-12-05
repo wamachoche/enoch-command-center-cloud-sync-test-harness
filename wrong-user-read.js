@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.test.mjs';
 import { TEST_PROJECT_ID, validateTestFirebaseConfig } from './test-project-guard.mjs';
-import { OWNER_UID, WRONG_USER_APP_NAME, isEligibleAlternateUser, classifyReadOutcome, safeSignInDiagnostic } from './wrong-user-read-safety.mjs';
+import { OWNER_UID, WRONG_USER_APP_NAME, isEligibleAlternateUser, classifyReadOutcome, safeSignInDiagnostic } from './wrong-user-read-safety.mjs?v=20261205-diagnostics';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { initializeAuth, inMemoryPersistence, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFirestore, doc, getDocFromServer } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';

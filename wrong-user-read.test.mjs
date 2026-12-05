@@ -67,4 +67,5 @@ test('browser source remains pinned and read-only with one exact server read', (
   assert.doesNotMatch(pageHtml, /OWNER_UID|enochmuuo691@gmail\.com|ooh6ilmxWDPLsNHg5bNW8mkEyei2/);
   assert.match(pageHtml, /may register it/i);
   assert.match(pageHtml, /wrong-user-read\.js\?v=20261205-diagnostics/);
+  assert.match(pageScript, /wrong-user-read-safety\.mjs\?v=20261205-diagnostics/);
 });
