@@ -7,7 +7,7 @@ async function request(path, options = {}) {
   return body;
 }
 function snap(row) { return { exists: () => Boolean(row), data: () => row && structuredClone(row) }; }
-export function initializeApp(config) { if (config.projectId !== 'enoch-command-center-test-2') throw new Error('test project guard'); return { config }; }
+export function initializeApp(config) { if (config.projectId !== 'demo-enoch-sync-rules') throw new Error('test project guard'); return { config }; }
 export function getAuth(app) { return { app, currentUser: null, listeners: new Set() }; }
 export class GoogleAuthProvider {}
 function notify(auth) { for (const fn of auth.listeners) queueMicrotask(() => fn(auth.currentUser)); }
