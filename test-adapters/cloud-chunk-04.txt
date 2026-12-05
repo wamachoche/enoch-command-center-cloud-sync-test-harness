@@ -1,0 +1,59 @@
+stError = 'Cloud changed while you were choosing; review the copies again before restoring.';
+        updateStatus(); return;
+      }
+      const restored = await restoreCloudDataSafely({
+        remoteData: remote.data,
+        localData: local,
+        backup: data => preserveBackup(data, 'before-cloud-restore'),
+        assertFresh: isCurrent,
+        apply: data => window.commandCenterData.withLocalGuard(localVersion, async ({ replace }) => replace(data))
+      });
+      if (!restored) { abandonStaleChoice(); return; }
+      state.baseRevision = remote.revision; state.mode = 'ready'; state.dirty = false; state.conflict = false; state.lastError = '';
+      startListener();
+    } catch (e) { state.mode = 'localOnly'; state.dirty = true; state.lastError = `Restore stopped; local copy was not changed: ${e.message}`; }
+    updateStatus(); return;
+  }
+  if (answer === 'upload') {
+    const ok = await showChoice('Replace the cloud copy?', `This replaces cloud revision ${remote.revision} with this device's ${nLocal} records. A JSON backup of the cloud copy will be downloaded first.`, [
+      { label: 'Download backup & replace', value: 'yes', primary: true }, { label: 'Cancel', value: 'no' }
+    ]);
+    if (!isCurrent()) { abandonStaleChoice(); return; }
+    if (ok !== 'yes') { state.mode = 'localOnly'; updateStatus(); return; }
+    try {
+      preserveBackup(remote.data, 'before-cloud-replace');
+      if (!isCurrent()) { abandonStaleChoice(); return; }
+      await window.commandCenterData.withLocalGuard(localVersion, async ({ assertUnchanged }) => commit(local, remote.revision, assertUnchanged)); finishSnapshot();
+    }
+    catch (e) {
+      state.mode = 'localOnly'; state.dirty = true; state.lastError = e.message;
+      if (e.code === 'revision-conflict') { state.remote = await readRemote().catch(() => state.remote); state.conflict = Boolean(state.remote); }
+    }
+    updateStatus(); return;
+  }
+}
+function queueWrite(data, version = state.changeVersion) {
+  writer.enqueue(data, version);
+}
+window.commandCenterCloudChanged = data => {
+  state.changeVersion++;
+  state.dirty = true;
+  if (!navigator.onLine) { updateStatus(); return; }
+  if (state.mode === 'ready' && !state.conflict) queueWrite(clone(data), state.changeVersion);
+  else updateStatus();
+};
+
+$('#cloud-sign-in').addEventListener('click', async () => {
+  // Check before loading Firebase modules: blocked builds make no SDK requests.
+  const gate = await loadFirebaseForStaging(firebaseConfig, () => Promise.all([
+    import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),
+    import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js')
+  ]));
+  if (!gate.allowed) { state.lastError = gate.blockedReason; updateStatus(); return; }
+  state.sdk = Object.assign({}, ...gate.sdk);
+  if (!state.auth) {
+    try {
+      state.app = state.sdk.initializeApp(firebaseConfig); state.auth = state.sdk.getAuth(state.app); state.db = state.sdk.getFirestore(state.app);
+      state.authReady = new Promise(resolve => { state.authReadyResolve = resolve; });
+      state.sdk.onAuthStateChanged(state.auth, user => 
