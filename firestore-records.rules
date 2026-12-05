@@ -61,14 +61,26 @@ service cloud.firestore {
       allow get, list: if isOwner(userId)
         && supportedCollection(collectionName);
 
-      // New documents are always live. A tombstone can only be reached by
-      // transitioning an existing live record, so deleted IDs cannot be
-      // created as tombstones or resurrected after deletion.
+      // A new document may be an initial live record or a validated local
+      // deletion marker being preserved during migration. The request-time
+      // timestamp proves the marker is newly recorded, not backdated by a
+      // client. Existing tombstones cannot be updated or resurrected because
+      // update requires storedLive, and physical deletion remains forbidden.
       allow create: if isOwner(userId)
         && supportedCollection(collectionName)
-        && liveShape(recordId, collectionName, request.resource.data)
-        && request.resource.data.revision == 1
-        && request.resource.data.updatedAt == request.time;
+        && (
+          (
+            liveShape(recordId, collectionName, request.resource.data)
+            && request.resource.data.revision == 1
+            && request.resource.data.updatedAt == request.time
+          )
+          ||
+          (
+            tombstoneShape(recordId, collectionName, request.resource.data)
+            && request.resource.data.revision == 1
+            && request.resource.data.deletedAt == request.time
+          )
+        );
 
       // Optimistic concurrency: each accepted mutation advances exactly one
       // revision from the currently stored live document. Firestore evaluates
