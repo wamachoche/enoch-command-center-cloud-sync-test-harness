@@ -14,7 +14,7 @@ service cloud.firestore {
           && request.resource.data.revision is int
           && request.resource.data.revision > 0
           && request.resource.data.data is map
-          && request.resource.data.data.keys().hasAll(['tasks', 'jobs', 'projects', 'portfolio', 'trades', 'money', 'activity', 'settings'])
+          && request.resource.data.data.keys().hasAll(['tasks', 'jobs', 'projects', 'portfolio', 'trades', 'money', 'activity', 'settings', 'syncTombstones'])
           && request.resource.data.data.tasks is list
           && request.resource.data.data.jobs is list
           && request.resource.data.data.projects is list
@@ -22,11 +22,18 @@ service cloud.firestore {
           && request.resource.data.data.trades is list
           && request.resource.data.data.money is list
           && request.resource.data.data.activity is list
-          && request.resource.data.data.settings is map;
+          && request.resource.data.data.settings is map
+          && request.resource.data.data.syncTombstones is list;
       }
       allow get: if isOwner();
       allow list: if false;
-      allow create, update: if isOwner() && validState();
+      allow create: if isOwner() && validState();
+      allow update: if isOwner() && validState()
+        && resource.data.revision is int
+        && request.resource.data.revision == resource.data.revision + 1
+        && resource.data.data is map
+        && resource.data.data.syncTombstones is list
+        && request.resource.data.data.syncTombstones.hasAll(resource.data.data.syncTombstones);
       allow delete: if false;
     }
   }

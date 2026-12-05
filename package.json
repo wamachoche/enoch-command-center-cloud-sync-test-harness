@@ -1,0 +1,12 @@
+{
+  "name": "enoch-command-center-sync-safety",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:firestore-rules": "node --test tests/firestore-rules.emulator.test.mjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "4.0.1",
+    "firebase": "11.10.0"
+  }
+}
