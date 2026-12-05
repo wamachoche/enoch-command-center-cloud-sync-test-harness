@@ -1,7 +1,7 @@
 // Fail-closed guard for the isolated cloud-sync candidate.
 // Only the dedicated test Firebase project may be used, and only when explicitly
 // marked staging. Production and unknown project IDs are never accepted here.
-export const SAFE_STAGING_PROJECT_ID = 'enoch-command-center-test-2';
+export const SAFE_STAGING_PROJECT_ID = 'demo-enoch-sync-rules';
 
 const isNonPlaceholder = value => typeof value === 'string'
   && value.trim().length > 0
