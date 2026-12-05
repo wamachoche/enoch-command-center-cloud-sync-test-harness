@@ -1,0 +1,72 @@
+aseRevision > 0) {
+        state.conflict = true; state.remote = null; updateStatus();
+      }
+      return;
+    }
+    let rev, data;
+    try {
+      const record = snap.data();
+      rev = Number(record.revision) || 0;
+      data = filterDeletedRecords(normalize(record.data));
+    } catch (error) {
+      // Reject malformed remote snapshots without making them restorable or
+      // replacing either copy. Stop writes and surface the recovery condition.
+      state.mode = 'localOnly'; state.dirty = true; state.conflict = true;
+      state.lastError = `Cloud snapshot rejected; sync paused without changing local data. ${error.message}`;
+      updateStatus(); return;
+    }
+    // A listener echo of this exact transaction is not an external edit. Other
+    // newer snapshots must be retained even during a write, not silently dropped.
+    if (matchesPendingWrite(rev, data, state.pendingWrite)) return;
+    if (rev > state.baseRevision) {
+      state.remote = { revision: rev, data };
+      state.conflict = true;
+      updateStatus();
+    }
+  }, err => { state.lastError = err.message; updateStatus(); });
+}
+function readRemote() {
+  return state.sdk.getDoc(state.ref).then(snap => {
+    if (!snap.exists()) return null;
+    const r = snap.data();
+    return { revision: Number(r.revision) || 0, data: filterDeletedRecords(normalize(r.data)) };
+  });
+}
+async function commit(data, expectedRevision, assertLocalFresh = null) {
+  let safe = filterDeletedRecords(normalize(data)); safeSize(safe);
+  const next = expectedRevision + 1;
+  state.pendingWrite = { revision: next, data: safe };
+  try {
+    await state.sdk.runTransaction(state.db, async tx => {
+      const snap = await tx.get(state.ref);
+      const actual = snap.exists() ? Number(snap.data().revision) || 0 : 0;
+      assertExpectedRevision(actual, expectedRevision);
+      if (assertLocalFresh) assertLocalFresh();
+      // A replacement from an older device or backup must not erase a cloud
+      // tombstone. CAS has established that this is the expected current copy.
+      const current = snap.exists() ? normalize(snap.data().data) : null;
+      safe = retainDeletionHistory(safe, current);
+      safeSize(safe);
+      state.pendingWrite = { revision: next, data: safe };
+      tx.set(state.ref, { revision: next, data: safe, updatedAt: state.sdk.serverTimestamp() });
+    });
+    // A listener may have delivered a later cloud revision before this promise
+    // settled. Keep that conflict rather than allowing this commit to erase it.
+    const newer = state.conflict || hasNewerRemote(state.remote, next, safe);
+    state.baseRevision = next;
+    if (newer) state.conflict = true;
+    else { state.remote = { revision: next, data: safe }; state.conflict = false; }
+    state.lastError = '';
+  } finally {
+    state.pendingWrite = null;
+  }
+}
+async function decideFirstSync() {
+  if (!state.user || state.mode === 'decision') return;
+  if (window.commandCenterData.isBlocked()) {
+    state.mode = 'localOnly'; state.dirty = true;
+    state.lastError = 'Local data is protected after a storage conflict or damaged save; cloud sync is paused.';
+    updateStatus(); return;
+  }
+  const userId = state.user.uid;
+  const versi
