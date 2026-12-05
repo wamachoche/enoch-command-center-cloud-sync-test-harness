@@ -1,10 +1,61 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
+import { firebaseConfig } from './firebase-config.test.mjs';
+import { TEST_PROJECT_ID, validateTestFirebaseConfig } from './test-project-guard.mjs';
 import { OWNER_UID, WRONG_USER_APP_NAME, isEligibleAlternateUser, classifyReadOutcome, safeSignInDiagnostic } from './wrong-user-read-safety.mjs';
 
 const pageScript = await readFile(new URL('./wrong-user-read.js', import.meta.url), 'utf8');
 const pageHtml = await readFile(new URL('./wrong-user-read.html', import.meta.url), 'utf8');
+
+function runPageWithFirebaseMocks(source) {
+  const elements = new Map();
+  for (const selector of ['#status', '#sign-in', '#read-test', '#sign-out']) {
+    elements.set(selector, {
+      textContent: '',
+      dataset: {},
+      disabled: false,
+      listeners: {},
+      classList: { toggle() {} },
+      addEventListener(type, callback) { this.listeners[type] = callback; }
+    });
+  }
+  const inMemory = Object.freeze({ kind: 'mock-in-memory-persistence' });
+  const browserResolver = Object.freeze({ kind: 'mock-browser-popup-resolver' });
+  const calls = { authOptions: null, popupAuth: null, reads: 0 };
+  const executable = source.split('\n').filter(line => !line.startsWith('import ')).join('\n');
+  const context = {
+    firebaseConfig,
+    TEST_PROJECT_ID,
+    validateTestFirebaseConfig,
+    OWNER_UID,
+    WRONG_USER_APP_NAME,
+    isEligibleAlternateUser,
+    classifyReadOutcome,
+    safeSignInDiagnostic,
+    inMemoryPersistence: inMemory,
+    browserPopupRedirectResolver: browserResolver,
+    initializeApp(config, name) { return { config, name }; },
+    initializeAuth(_app, options) {
+      calls.authOptions = options;
+      return { currentUser: null, popupResolver: options.popupRedirectResolver ?? null };
+    },
+    GoogleAuthProvider: class GoogleAuthProvider {},
+    async signInWithPopup(auth) {
+      calls.popupAuth = auth;
+      if (!auth.popupResolver) throw Object.assign(new Error('No popup resolver'), { code: 'auth/argument-error' });
+      return { user: { email: 'alternate@example.test', emailVerified: true } };
+    },
+    async signOut(auth) { auth.currentUser = null; },
+    getFirestore() { return {}; },
+    doc(...parts) { return parts; },
+    async getDocFromServer() { calls.reads += 1; return {}; },
+    document: { querySelector(selector) { return elements.get(selector); } }
+  };
+  vm.runInNewContext(executable, context, { filename: 'wrong-user-read.js' });
+  return { elements, calls, inMemory, browserResolver };
+}
 
 test('owner and unverified identities cannot run the test', () => {
   assert.equal(isEligibleAlternateUser({ email: 'EnochMuuo691@gmail.com', emailVerified: true }), false);
@@ -49,6 +100,29 @@ test('malformed auth codes, overlong codes, and hostile error objects are not ex
   assert.equal(safeSignInDiagnostic(hostile), 'Sign-in did not complete. Diagnostic unavailable. No document was read; nothing was changed.');
 });
 
+test('mocked old initialization reproduces auth/argument-error without contacting Firebase', async () => {
+  const oldSource = pageScript.replace(
+    /const auth = initializeAuth\(app, \{\n  persistence: inMemoryPersistence,\n  popupRedirectResolver: browserPopupRedirectResolver\n\}\);/,
+    'const auth = initializeAuth(app, { persistence: inMemoryPersistence });'
+  );
+  assert.notEqual(oldSource, pageScript, 'control source must remove the resolver');
+  const harness = runPageWithFirebaseMocks(oldSource);
+  await harness.elements.get('#sign-in').listeners.click();
+  assert.equal(harness.calls.authOptions.popupRedirectResolver, undefined);
+  assert.match(harness.elements.get('#status').textContent, /Firebase Auth error \(auth\/argument-error\)/);
+  assert.equal(harness.calls.reads, 0);
+});
+
+test('mocked popup sign-in receives initialized browser resolver and keeps memory-only auth', async () => {
+  const harness = runPageWithFirebaseMocks(pageScript);
+  await harness.elements.get('#sign-in').listeners.click();
+  assert.equal(harness.calls.authOptions.persistence, harness.inMemory);
+  assert.equal(harness.calls.authOptions.popupRedirectResolver, harness.browserResolver);
+  assert.equal(harness.calls.popupAuth.popupResolver, harness.browserResolver);
+  assert.match(harness.elements.get('#status').textContent, /Signed in for this page only/);
+  assert.equal(harness.calls.reads, 0);
+});
+
 test('sign-in catch passes only an error object to the safe diagnostic helper', () => {
   assert.ok(pageScript.includes('} catch (error) {'));
   assert.ok(pageScript.includes("status(safeSignInDiagnostic(error), 'error');"));
@@ -59,13 +133,14 @@ test('browser source remains pinned and read-only with one exact server read', (
   assert.equal(WRONG_USER_APP_NAME, 'cc-wrong-user-read-only-enoch-command-center-test-2');
   assert.match(pageScript, /validateTestFirebaseConfig\(firebaseConfig\)/);
   assert.match(pageScript, /initializeApp\(config, WRONG_USER_APP_NAME\)/);
-  assert.match(pageScript, /initializeAuth\(app, \{ persistence: inMemoryPersistence \}\)/);
+  assert.match(pageScript, /initializeAuth\(app, \{\n  persistence: inMemoryPersistence,\n  popupRedirectResolver: browserPopupRedirectResolver\n\}\)/);
   assert.match(pageScript, /getDocFromServer\(doc\(db, 'users', OWNER_UID, 'dashboard', 'state'\)\)/);
   assert.match(pageScript, /readAttempted = true/);
   assert.doesNotMatch(pageScript, /\b(?:setDoc|addDoc|updateDoc|deleteDoc|runTransaction|writeBatch)\s*\(/);
   assert.doesNotMatch(pageScript, /localStorage|sessionStorage|indexedDB|console\.(?:log|error|warn)|\.data\(\)/);
   assert.doesNotMatch(pageHtml, /OWNER_UID|enochmuuo691@gmail\.com|ooh6ilmxWDPLsNHg5bNW8mkEyei2/);
   assert.match(pageHtml, /may register it/i);
-  assert.match(pageHtml, /wrong-user-read\.js\?v=20261205-diagnostics/);
-  assert.match(pageScript, /wrong-user-read-safety\.mjs\?v=20261205-diagnostics/);
+  assert.match(pageHtml, /wrong-user-read\.js\?v=20261205-auth-resolver/);
+  assert.match(pageScript, /wrong-user-read-safety\.mjs\?v=20261205-auth-resolver/);
+  assert.match(pageScript, /firebase-auth\.js\?v=20261205-auth-resolver/);
 });
