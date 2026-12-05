@@ -28,6 +28,8 @@ before(async () => {
   ownerDb = env.authenticatedContext(ownerUid, { email: ownerEmailClaim, email_verified: true }).firestore();
   otherDb = env.authenticatedContext('synthetic-alternate', { email: 'alternate@example.invalid', email_verified: true }).firestore();
   anonymousDb = env.unauthenticatedContext().firestore();
+  const describe = (db) => `${db?.constructor?.name}; proto=${Object.getPrototypeOf(db)?.constructor?.name}; delegate=${db?._delegate?.constructor?.name}; collection=${typeof db?.collection}`;
+  process.stdout.write(`FIRESTORE TYPES owner=${describe(ownerDb)} alternate=${describe(otherDb)} anonymous=${describe(anonymousDb)}\\n`);
 });
 
 after(async () => { await env?.cleanup(); });
