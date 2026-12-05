@@ -26,6 +26,8 @@ jobs:
         run: |
           tar -xzf firebase-sdk-e2e-snapshot-v2.tgz
           rm firebase-sdk-e2e-snapshot-v2.tgz
+          cat test-adapters/cloud-chunk-*.txt > real-firebase/candidate/cloud-sync.js
+          cp test-adapters/cache-candidate-coordinator.mjs real-firebase/candidate/sync-coordinator.mjs
       - name: Install emulator-only test adapter and assertions
         run: |
           cp test-adapters/firebase.json firebase.json
@@ -45,8 +47,6 @@ jobs:
             --project demo-enoch-sync-rules \
             --config firebase.json \
             "npm run test:firestore-rules"
-      - name: Switch browser E2E to synthetic-only rules
-        run: cp test-adapters/firebase.browser.json firebase.json
       - name: Bundle Firebase Web SDK for local emulators
         run: npx --yes esbuild@0.25.5 real-firebase/firebase-sdk.mjs --bundle --format=esm --platform=browser --target=es2020 --outfile=real-firebase/firebase-sdk.bundle.mjs
       - name: Run real SDK browser E2E on local emulators
