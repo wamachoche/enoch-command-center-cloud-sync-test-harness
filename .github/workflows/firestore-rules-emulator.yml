@@ -3,7 +3,8 @@ name: Firestore rules emulator tests
 on:
   push:
     branches:
-      - 'temp/firestore-rules-emulator-*'
+      - temp/firestore-rules-emulator-*
+      - temp/firebase-sdk-browser-e2e-*
   workflow_dispatch:
 
 permissions:
@@ -14,16 +15,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CI: 'true'
+      CI: "true"
       GCLOUD_PROJECT: demo-enoch-sync-rules
-      FIREBASE_TOKEN: ''
-      GOOGLE_APPLICATION_CREDENTIALS: ''
-      FIREBASE_CLI_DISABLE_TELEMETRY: '1'
+      FIREBASE_TOKEN: ""
+      GOOGLE_APPLICATION_CREDENTIALS: ""
+      FIREBASE_CLI_DISABLE_TELEMETRY: "1"
     steps:
       - uses: actions/checkout@v4
+      - name: Restore isolated SDK test snapshot
+        run: |
+          tar -xzf firebase-sdk-e2e-snapshot.tgz
+          rm firebase-sdk-e2e-snapshot.tgz
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: "20"
       - name: Install pinned test dependencies
         run: npm install --ignore-scripts --no-audit --no-fund
       - name: Verify runner Chrome for browser end-to-end tests
@@ -38,3 +43,16 @@ jobs:
             --project demo-enoch-sync-rules \
             --config firebase.json \
             "npm run test:firestore-rules"
+      - name: Bundle Firebase Web SDK for local emulators
+        run: npx --yes esbuild@0.25.5 real-firebase/firebase-sdk.mjs --bundle --format=esm --platform=browser --target=es2020 --outfile=real-firebase/firebase-sdk.bundle.mjs
+      - name: Run real SDK browser E2E on local emulators
+        env:
+          GCLOUD_PROJECT: enoch-command-center-test-2
+        run: |
+          test "$GCLOUD_PROJECT" = "enoch-command-center-test-2"
+          test "$GCLOUD_PROJECT" != "enoch-command-center-34a92"
+          npx --yes firebase-tools@14.17.0 emulators:exec \
+            --only auth,firestore \
+            --project "$GCLOUD_PROJECT" \
+            --config firebase.json \
+            "npm run test:firebase-sdk-browser"
