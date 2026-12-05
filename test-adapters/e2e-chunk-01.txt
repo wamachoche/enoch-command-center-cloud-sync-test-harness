@@ -1,0 +1,57 @@
+unction(expected => window.__testAuthInfo()?.email === expected, ownerEmail, { timeout: 20000 });
+  const info = await page.evaluate(() => window.__testAuthInfo());
+  assert.deepEqual(info && {
+    email: info.email,
+    emailVerified: info.emailVerified,
+    providerId: info.providerId
+  }, { email: ownerEmail, emailVerified: true, providerId: 'google.com' });
+  assert.ok(info.uid, 'Auth Emulator must issue a real SDK user UID');
+}
+async function readCloud(page) { return page.evaluate(() => window.__testReadCloud()); }
+
+
+test('actual candidate modules use Firebase Web SDK against Auth/Firestore emulators', async t => {
+  assert.equal(process.env.GCLOUD_PROJECT, projectId, 'emulator job must target only the isolated test project id');
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+  async function context() {
+    const c = await browser.newContext({ acceptDownloads: true });
+    await c.route('**/*', route => {
+      const url = new URL(route.request().url());
+      const local = ['127.0.0.1', 'localhost'].includes(url.hostname) && [server.address().port, 8080, 9099].includes(Number(url.port));
+      if (local) return route.continue();
+      if (url.protocol === 'https:' && url.hostname === 'www.google.com' && url.pathname === '/images/cleardot.gif') blockedConnectivityProbes.push(url.href);
+      else blockedRequests.push(url.href);
+      return route.abort();
+    });
+    return c;
+  }
+  let a, b;
+  try {
+    a = await context();
+    const p1 = await a.newPage();
+    await p1.goto(`${origin}/real-firebase/harness.html`);
+    await signInOwner(p1);
+    const firstAuth = await p1.evaluate(() => window.__testAuthInfo());
+    await p1.getByRole('dialog').waitFor({ state: 'visible' });
+    assert.match(await p1.locator('#cloud-dialog-title').textContent(), /No cloud copy yet/);
+    await p1.getByRole('button', { name: 'Enable sync' }).click();
+    await waitForStatus(p1, /Synced · revision 1/);
+    let cloud = await readCloud(p1);
+    assert.equal(cloud.revision, 1);
+    assert.equal(cloud.data.tasks[0].title, 'Synthetic seed task');
+
+    // A second independent browser profile signs into the same synthetic owner.
+    b = await context();
+    const p2 = await b.newPage();
+    await p2.goto(`${origin}/real-firebase/harness.html`);
+    await signInOwner(p2);
+    const secondAuth = await p2.evaluate(() => window.__testAuthInfo());
+    assert.equal(secondAuth.uid, firstAuth.uid, 'separate contexts must authenticate the same synthetic emulator user');
+    await waitForStatus(p2, /Synced · revision 1/);
+    assert.equal((await readCloud(p2)).revision, 1);
+    assert.equal(await p2.evaluate(() => JSON.parse(localStorage.getItem('enoch-cc-data')).tasks[0].title), 'Synthetic seed task');
+
+    // Offline edits stay local, then the real SDK transaction reaches Firestore
+    // after recovery. The 
