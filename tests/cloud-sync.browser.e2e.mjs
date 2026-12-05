@@ -45,7 +45,7 @@ test('candidate sync runs in independent browser sessions, preserves edits offli
   await p1.getByRole('button',{name:'Enable sync'}).click();await waitForStatus(p1,/Synced · revision 1/);
   const docPath='users/synthetic-user-001/dashboard/state';let cloud=(await(await fetch(origin+`/__test__/doc?path=${encodeURIComponent(docPath)}`)).json()).row;
   assert.equal(cloud.revision,1);assert.equal(cloud.data.tasks[0].title,'Synthetic E2E task');
-  await p1.reload();assert.match(await p1.locator('#local-json').textContent(),/Synthetic E2E task/);await p1.locator('#cloud-sign-in').click();await waitForStatus(p1,/Synced · revision 1/);
+  await p1.reload();await p1.waitForFunction(()=>document.querySelector('#local-json')?.textContent.includes('Synthetic E2E task'),{timeout:8000});assert.match(await p1.locator('#local-json').textContent(),/Synthetic E2E task/);await p1.locator('#cloud-sign-in').click();await waitForStatus(p1,/Synced · revision 1/);
   const b=await context();const p2=await b.newPage();await p2.goto(origin+'/e2e/harness.html');await p2.locator('#cloud-sign-in').click();await waitForStatus(p2,/Synced · revision 1/);
   assert.equal(await p2.evaluate(()=>JSON.parse(localStorage.getItem('enoch-cc-data')).tasks[0].title),'Synthetic E2E task','session B must have isolated browser-local state');
   // Browser offline: local changes survive and sync resumes on reconnect.
