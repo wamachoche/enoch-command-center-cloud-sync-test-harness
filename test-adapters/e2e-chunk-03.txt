@@ -1,0 +1,11 @@
+')}`);
+  } catch (error) {
+    t.diagnostic(`Blocked non-local requests: ${blockedRequests.join(', ') || '(none)'}`);
+    throw error;
+  } finally {
+    await b?.close();
+    await a?.close();
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
