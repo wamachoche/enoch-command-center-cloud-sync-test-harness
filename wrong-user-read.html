@@ -25,14 +25,14 @@
     <p>Google sign-in is optional. If this Google account has never used the Firebase test project, signing in may register it there. Sign-in and the read are separate steps; no Firestore writes, local clearing, or production access occur.</p>
   </section>
   <section class="panel">
-    <p>Use a verified Google account different from the dashboard owner. If the owner account is used, the page refuses the test and signs out only its own temporary in-memory Firebase session.</p>
-    <button id="sign-in">Sign in with Google (optional)</button>
+    <p>Choose a verified Google account different from the dashboard owner. Sign-in asks Google to show its account chooser. Select the other account; if it is not listed, choose <strong>Add another account</strong> and sign in to it first. The owner account is refused, and the page signs out only its own temporary in-memory Firebase session.</p>
+    <button id="sign-in">Choose Google account (optional)</button>
     <button id="read-test" disabled>Attempt one read-only check</button>
     <button id="sign-out" class="secondary hidden">Sign out of this test page</button>
   </section>
   <section class="panel">
     <p id="status" role="status" aria-live="polite">Ready · nothing has been read or changed.</p>
   </section>
-  <script type="module" src="./wrong-user-read.js?v=20261205-auth-resolver"></script>
+  <script type="module" src="./wrong-user-read.js?v=20261205-account-chooser"></script>
 </body>
 </html>
