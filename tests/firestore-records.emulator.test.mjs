@@ -166,7 +166,8 @@ test('a live record can be explicitly tombstoned, and a tombstone cannot be phys
   await assertSucceeds(setDoc(ref, liveRecord()));
   await assertFails(deleteDoc(ref));
 
-  await assertSucceeds(updateDoc(ref, tombstone()));
+  // A tombstone replaces the live shape; merge-style updates would preserve the payload.
+  await assertSucceeds(setDoc(ref, tombstone()));
   const deleted = (await assertSucceeds(getDoc(ref))).data();
   assert.equal(deleted.id, 'synthetic-task-1');
   assert.equal(deleted.collection, 'tasks');
