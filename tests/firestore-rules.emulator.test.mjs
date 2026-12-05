@@ -34,8 +34,8 @@ after(async () => { await env?.cleanup(); });
 
 async function reset() { await env.clearFirestore(); }
 async function seed(value = baseState()) {
-  await env.withSecurityRulesDisabled(async ({ firestore }) => {
-    await setDoc(doc(firestore, ownerPath), value);
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), ownerPath), value);
   });
 }
 
