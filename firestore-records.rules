@@ -55,7 +55,7 @@ service cloud.firestore {
       return liveShape(recordId, collectionName, resource.data);
     }
 
-    match /users/{userId}/records/{collectionName}/{recordId} {
+    match /users/{userId}/records/{collectionName}/items/{recordId} {
       // Both direct gets and per-collection queries are owner-only. There is
       // no collection-group or cross-owner read grant.
       allow get, list: if isOwner(userId)

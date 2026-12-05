@@ -27,7 +27,7 @@ const ownerUid = 'synthetic-record-owner';
 const otherUid = 'synthetic-record-other';
 const legacyPath = `users/${ownerUid}/dashboard/state`;
 const recordPath = (id = 'synthetic-task-1', category = 'tasks') =>
-  `users/${ownerUid}/records/${category}/${id}`;
+  `users/${ownerUid}/records/${category}/items/${id}`;
 const liveRecord = (id = 'synthetic-task-1', category = 'tasks', revision = 1, payload = { title: 'synthetic task' }) => ({
   id,
   collection: category,
@@ -91,7 +91,7 @@ test('owner can create, read, list, and edit a live per-record document', async 
   assert.equal(created.data().deleted, false);
 
   const rows = await assertSucceeds(getDocs(query(
-    collection(ownerDb, 'users', ownerUid, 'records', 'tasks')
+    collection(ownerDb, 'users', ownerUid, 'records', 'tasks', 'items')
   )));
   assert.equal(rows.size, 1);
 
