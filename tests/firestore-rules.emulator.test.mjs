@@ -28,8 +28,6 @@ before(async () => {
   ownerDb = env.authenticatedContext(ownerUid, { email: ownerEmailClaim, email_verified: true }).firestore();
   otherDb = env.authenticatedContext('synthetic-alternate', { email: 'alternate@example.invalid', email_verified: true }).firestore();
   anonymousDb = env.unauthenticatedContext().firestore();
-  const describe = (db) => `${db?.constructor?.name}; proto=${Object.getPrototypeOf(db)?.constructor?.name}; delegate=${db?._delegate?.constructor?.name}; collection=${typeof db?.collection}`;
-  process.stdout.write(`FIRESTORE TYPES owner=${describe(ownerDb)} alternate=${describe(otherDb)} anonymous=${describe(anonymousDb)}\\n`);
 });
 
 after(async () => { await env?.cleanup(); });
@@ -57,23 +55,19 @@ test('owner can create, get, and advance the synthetic dashboard revision by exa
 test('alternate user and anonymous clients cannot read or write the owner document', async () => {
   await reset();
   await seed();
-  for (const [label, db] of [['alternate', otherDb], ['anonymous', anonymousDb]]) {
-    console.log(`denial checkpoint ${label}: before ref`);
-    const ref = doc(collection(db, `users/${ownerUid}/dashboard`), 'state');
-    console.log(`denial checkpoint ${label}: after ref`);
+  for (const db of [otherDb, anonymousDb]) {
+    const ref = doc(db, ...ownerPath.split('/'));
     await assertFails(getDoc(ref));
-    console.log(`denial checkpoint ${label}: after get`);
     await assertFails(setDoc(ref, baseState()));
-    console.log(`denial checkpoint ${label}: after set`);
     await assertFails(updateDoc(ref, { revision: 2 }));
-    console.log(`denial checkpoint ${label}: after update`);
   }
 });
 
 test('listing dashboard documents and deleting the state document are denied', async () => {
   await reset();
   await seed();
-  const dashboardCollection = collection(ownerDb, `users/${ownerUid}/dashboard`);
+  const userDocument = doc(ownerDb, 'users', ownerUid);
+  const dashboardCollection = collection(userDocument, 'dashboard');
   await assertFails(getDocs(dashboardCollection));
   await assertFails(deleteDoc(doc(ownerDb, ownerPath)));
 });
