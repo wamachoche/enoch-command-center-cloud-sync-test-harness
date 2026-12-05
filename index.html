@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Public test-only Firebase sync check. Synthetic data only; not the production dashboard.">
+  <title>TEST ONLY — Firebase Sync Check</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+    body { max-width: 760px; margin: 0 auto; padding: 24px; }
+    .panel { border: 1px solid #334155; border-radius: 14px; padding: 20px; margin: 16px 0; background: #172033; }
+    .warning { border-color: #f59e0b; background: #2a2113; }
+    h1 { font-size: 1.5rem; margin-top: 0; } button { border: 0; border-radius: 8px; padding: 10px 14px; margin: 4px; cursor: pointer; background: #2563eb; color: white; }
+    button.secondary { background: #475569; } button:disabled { opacity: .5; cursor: not-allowed; }
+    #status[data-kind="error"] { color: #fca5a5; } #status[data-kind="ok"] { color: #86efac; } #status[data-kind="warn"] { color: #fcd34d; }
+    code { color: #bfdbfe; overflow-wrap: anywhere; } .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Isolated Firebase sync check</h1>
+  <section class="panel warning" role="alert">
+    <strong>PUBLIC TEST PAGE — SYNTHETIC DATA ONLY</strong>
+    <p>This is not the production dashboard. Do not enter or upload real tasks, financial/trading records, or recovery data. The page never reads browser storage and is hard-guarded to Firebase project <code>enoch-command-center-test-2</code>.</p>
+  </section>
+  <section class="panel">
+    <p><strong>Account:</strong> <span id="identity">Not signed in</span></p>
+    <button id="sign-in">Sign in with Google</button>
+    <button id="sign-out" class="secondary hidden">Sign out</button>
+    <button id="refresh" class="secondary" disabled>Read test status</button>
+  </section>
+  <section class="panel">
+    <p>This optional test writes exactly one published synthetic fixture to <code>/users/{your UID}/dashboard/state</code> in the isolated test project. It refuses to overwrite any cloud document whose data is not exactly that fixture. You must confirm before a write.</p>
+    <button id="run-test" disabled>Run synthetic write + read-back test</button>
+    <p id="status" role="status" aria-live="polite">Starting safely…</p>
+  </section>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
