@@ -1,0 +1,55 @@
+on = snapshotGuard.capture();
+  const localVersion = window.commandCenterData.captureLocalVersion();
+  const local = clone(currentData());
+  state.mode = 'decision'; state.conflict = false;
+  const isCurrent = () => state.user?.uid === userId && snapshotGuard.isCurrent(version);
+  const abandonStaleChoice = () => {
+    if (state.user?.uid !== userId) return;
+    state.mode = 'localOnly'; state.dirty = true; updateStatus();
+  };
+  const finishSnapshot = () => {
+    state.mode = 'ready';
+    startListener();
+    if (snapshotGuard.runIfCurrent(version, () => { state.dirty = false; })) return;
+    // The transaction uploaded the captured snapshot, not edits made while it
+    // was pending. Keep the new snapshot dirty and queue it against the new rev.
+    state.dirty = true;
+    queueWrite(clone(currentData()), state.changeVersion);
+  };
+  let remote;
+  try { remote = await readRemote(); }
+  catch (e) { state.lastError = e.message; state.mode = 'localOnly'; state.dirty = true; updateStatus(); return; }
+  if (!isCurrent()) { abandonStaleChoice(); return; }
+  state.remote = remote;
+  const nLocal = countEntries(local), nCloud = remote ? countEntries(remote.data) : 0;
+  if (!remote) {
+    const answer = await showChoice('No cloud copy yet', `This device has ${nLocal} saved records. Nothing will upload unless you choose “Enable sync”.`, [
+      { label: 'Enable sync', value: 'upload', primary: true }, { label: 'Stay local', value: 'local' }
+    ]);
+    if (!isCurrent()) { abandonStaleChoice(); return; }
+    if (answer !== 'upload') { state.mode = 'localOnly'; updateStatus(); return; }
+    try { await window.commandCenterData.withLocalGuard(localVersion, async ({ assertUnchanged }) => commit(local, 0, assertUnchanged)); finishSnapshot(); }
+    catch (e) {
+      state.mode = 'localOnly'; state.dirty = true; state.lastError = e.message;
+      if (e.code === 'revision-conflict') { state.remote = await readRemote().catch(() => null); state.conflict = Boolean(state.remote); }
+    }
+    updateStatus(); return;
+  }
+  if (jsonEqual(normalize(local), remote.data)) {
+    if (!isCurrent()) { abandonStaleChoice(); return; }
+    state.baseRevision = remote.revision; state.mode = 'ready'; state.dirty = false; state.conflict = false; startListener(); updateStatus(); return;
+  }
+  const answer = await showChoice('Choose which data to keep', `This device has ${nLocal} records; cloud has ${nCloud}. Merge is paused until deletion and conflict semantics are fully verified. No copy has been changed.`, [
+    { label: 'Restore cloud here', value: 'restore' },
+    { label: 'Replace cloud with this device', value: 'upload' },
+    { label: 'Not now', value: 'cancel' }
+  ]);
+  if (!isCurrent()) { abandonStaleChoice(); return; }
+  if (answer === 'cancel' || !answer) { state.mode = 'localOnly'; updateStatus(); return; }
+  if (answer === 'restore') {
+    try {
+      const latest = await readRemote();
+      if (!isCurrent()) { abandonStaleChoice(); return; }
+      if (!latest || latest.revision !== remote.revision || !jsonEqual(latest.data, remote.data)) {
+        state.remote = latest; state.mode = 'localOnly'; state.dirty = true; state.conflict = Boolean(latest);
+        state.la
