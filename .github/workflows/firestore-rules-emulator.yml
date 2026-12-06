@@ -1,21 +1,17 @@
-name: Firestore record client real SDK emulator test
-
+name: Firestore rules emulator tests
 on:
   push:
     branches:
       - 'temp/firestore-rules-emulator-*'
-  workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   firestore-emulator-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
       CI: 'true'
-      GCLOUD_PROJECT: demo-emulator
+      GCLOUD_PROJECT: demo-enoch-sync-rules
       FIREBASE_TOKEN: ''
       GOOGLE_APPLICATION_CREDENTIALS: ''
       FIREBASE_CLI_DISABLE_TELEMETRY: '1'
@@ -26,11 +22,11 @@ jobs:
           node-version: '20'
       - name: Install pinned test dependencies
         run: npm install --ignore-scripts --no-audit --no-fund
-      - name: Run real Firebase SDK integration against emulator only
+      - name: Run Firestore rules emulator tests only
         run: |
-          test "$GCLOUD_PROJECT" = "demo-emulator"
+          test "$GCLOUD_PROJECT" = "demo-enoch-sync-rules"
           npx --yes firebase-tools@14.17.0 emulators:exec \
             --only firestore \
-            --project demo-emulator \
+            --project demo-enoch-sync-rules \
             --config firebase.json \
-            "node --test tests/record-firestore-real-sdk.emulator.test.mjs"
+            "npm run test:firestore-rules"

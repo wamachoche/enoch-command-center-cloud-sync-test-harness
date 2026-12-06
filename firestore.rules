@@ -5,7 +5,7 @@ service cloud.firestore {
       function isOwner() {
         return request.auth != null
           && request.auth.uid == userId
-          && request.auth.token.email == 'enochmuuo691@gmail.com'
+          && request.auth.token.email == 'owner@example.test'
           && request.auth.token.email_verified == true
           && docId == 'state';
       }
@@ -25,10 +25,12 @@ service cloud.firestore {
           && request.resource.data.data.settings is map
           && request.resource.data.data.syncTombstones is list;
       }
-      // Rules cannot iterate arbitrary row lists to prove a tombstone matches each removed ID.
-      // Until the schema uses per-record documents or another verifiable deletion model,
-      // only append-only row lists and an empty immutable tombstone list are allowed.
-      // Size checks also prevent duplicate-list shrinkage that hasAll alone would miss.
+      // Firestore rules cannot safely iterate arbitrary row lists to prove a
+      // tombstone corresponds to each removed ID. Until the schema is changed
+      // to per-record documents or another server-verifiable deletion model,
+      // the candidate permits only append-only row lists and an empty,
+      // immutable tombstone list. hasAll alone is insufficient for duplicate
+      // rows, so compare sizes as well.
       function appendOnlyRows() {
         return request.resource.data.data.tasks.size() >= resource.data.data.tasks.size()
             && request.resource.data.data.tasks.hasAll(resource.data.data.tasks)
