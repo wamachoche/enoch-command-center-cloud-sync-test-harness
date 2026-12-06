@@ -223,10 +223,11 @@ function validatePlanAgainstSnapshot(plan, snapshot, state, limits) {
 }
 
 /**
- * Atomically apply an unchanged planner plan. A transaction reads the guard
- * first, then every planned identity (including expected absences), compares
- * the exact raw stored documents captured during the server scan, and writes
- * only adapter-encoded planner changes plus one guard increment.
+ * Atomically apply an unchanged planner plan. A transaction reads only the
+ * scope guard, then writes adapter-encoded planner changes plus one guard
+ * increment. Every permitted record mutation must advance this guard atomically,
+ * so the transactional guard read detects any compliant concurrent record
+ * change without spending a read and rules-access budget on every row again.
  */
 export async function executeRecordSyncPlan({
   sdk,
@@ -244,7 +245,7 @@ export async function executeRecordSyncPlan({
   }
   const readLimit = positiveLimit(maxTransactionReads, 500, 'maxTransactionReads', MAX_TRANSACTION_READS);
   const writeLimit = positiveLimit(maxTransactionWrites, 500, 'maxTransactionWrites', MAX_TRANSACTION_WRITES);
-  const { preconditions, writes, identities } = validatePlanAgainstSnapshot(plan, snapshot, state, {
+  const { writes } = validatePlanAgainstSnapshot(plan, snapshot, state, {
     maxTransactionReads: readLimit,
     maxTransactionWrites: writeLimit
   });
@@ -261,31 +262,12 @@ export async function executeRecordSyncPlan({
     const currentGuard = validateGuard(guardSnapshot);
     if (!sameGuard(currentGuard, state.guard)) block('The record-scope guard changed since the complete snapshot; retry planning.', 'scope-guard-conflict');
 
-    const refs = [];
-    for (const [key] of preconditions) {
-      const identity = identities.get(key);
-      if (!identity) block('A transaction precondition has no safe Firestore identity.', 'invalid-plan');
-      refs.push([key, sdk.doc(db, 'users', state.ownerId, 'records', identity.collection, 'items', identity.id)]);
-    }
-    for (const [key, ref] of refs) {
-      const docSnapshot = await transaction.get(ref);
-      const expected = preconditions.get(key);
-      const found = exists(docSnapshot);
-      if (expected === null) {
-        if (found) block('A record expected to be absent now exists.', 'record-precondition-conflict');
-        continue;
-      }
-      if (!found) block('A record in the captured baseline is now missing.', 'record-precondition-conflict');
-      const actualRaw = canonicalStored(docSnapshot.data());
-      if (actualRaw !== state.rawByKey.get(key)) {
-        block('A stored record changed after the complete snapshot, including its exact stored fields.', 'record-precondition-conflict');
-      }
-      const logical = decodeRecordSnapshot({
-        path: `/${docSnapshot.ref?.path ?? docSnapshot._key?.path?.segments?.join('/') ?? ''}`,
-        data: docSnapshot.data()
-      }, state.ownerId);
-      if (!sameRecordDocument(logical, expected)) block('A stored record no longer matches the planner baseline.', 'record-precondition-conflict');
-    }
+    // Do not re-read each row in this transaction. The plan was checked against
+    // the exact captured snapshot above, and Security Rules require every record
+    // create/update/delete to atomically advance this same guard. Since the guard
+    // is a transaction read, any compliant concurrent mutation invalidates this
+    // transaction; per-row reads only duplicate that protection and can exceed
+    // the Firestore Rules access-call budget for a multi-record initial upload.
 
     if (writes.size === 0) return { status: 'no-op', writes: 0, guardRevision: state.guard?.revision ?? null };
     const timestamp = sdk.serverTimestamp();
