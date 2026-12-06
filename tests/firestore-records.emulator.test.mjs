@@ -139,6 +139,19 @@ test('owner can read a complete scope and atomically create/edit records while b
   assert.equal((await getDoc(doc(ownerDb, guardPath))).data().revision, 2);
 });
 
+test('four-record initial scope bootstrap accepts exact server timestamps and one guard revision', async () => {
+  await reset();
+  const writes = [
+    { path: recordPath('bootstrap-task-a'), data: liveRecord('bootstrap-task-a') },
+    { path: recordPath('bootstrap-task-b'), data: liveRecord('bootstrap-task-b') },
+    { path: recordPath('bootstrap-project', 'projects'), data: liveRecord('bootstrap-project', 'projects') },
+    { path: recordPath('bootstrap-history', 'activity'), data: tombstone('bootstrap-history', 'activity', 1) }
+  ];
+  await assertSucceeds(commitScope(1, writes, { bootstrap: true }));
+  assert.equal((await getDoc(doc(ownerDb, guardPath))).data().revision, 1);
+  for (const { path } of writes) assert.equal((await getDoc(doc(ownerDb, path))).exists(), true);
+});
+
 test('record writes without a matching atomic guard transition are denied', async () => {
   await reset();
   const ref = doc(ownerDb, recordPath());
