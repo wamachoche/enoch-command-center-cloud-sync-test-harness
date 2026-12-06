@@ -32,9 +32,12 @@ service cloud.firestore {
     // The missing-guard branch is bootstrap-only: it admits guard revision 1.
     function matchingGuardTransition(userId) {
       let path = guardPath(userId);
+      // get/getAfter already fail closed when a document is absent, so a
+      // separate existsAfter check only burns one rules access per record.
+      // Keep the before-state exists check so get(path).data is safe, while
+      // validating the complete after-state shape directly.
       return (
           exists(path)
-          && existsAfter(path)
           && guardShape(get(path).data)
           && guardShape(getAfter(path).data)
           && getAfter(path).data.revision == get(path).data.revision + 1
@@ -42,7 +45,6 @@ service cloud.firestore {
         )
         || (
           !exists(path)
-          && existsAfter(path)
           && guardShape(getAfter(path).data)
           && getAfter(path).data.revision == 1
           && getAfter(path).data.updatedAt == request.time
