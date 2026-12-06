@@ -123,6 +123,15 @@ test('real modular SDK captures a server-only scope and commits initial multi-re
     { collection: 'activity', id: 'already-deleted-local-record' }
   ]);
 
+  // Probe each expected-absence path with the same authenticated real SDK
+  // before the transaction. This distinguishes missing-document get rules from
+  // failures while evaluating the atomic write's after-state.
+  for (const write of initialPlan.writes) {
+    const { collection, id } = write.next;
+    assert.equal((await getDocFromServer(doc(ownerDb, recordPath(OWNER_UID, collection, id)))).exists(), false);
+  }
+  console.log('real-sdk preflight: all four absent record gets allowed');
+
   const firstCommit = await executeRecordSyncPlan({
     sdk, db: ownerDb, snapshot: initialSnapshot, plan: initialPlan
   });
